@@ -23,6 +23,8 @@ namespace WebApp.Services.Pdf
 
         public Task<byte[]> GeneratePdfAsync(PdfBillModel model, PdfTemplateType template)
         {
+            var watermarkPath = PdfServiceShared.GetWatermarkPath(_env.WebRootPath ?? string.Empty);
+
             var doc = Document.Create(container =>
             {
                 container.Page(page =>
@@ -31,10 +33,15 @@ namespace WebApp.Services.Pdf
                     page.Margin(20);
                     page.DefaultTextStyle(x => x.FontSize(10));
 
+                    if (watermarkPath != null)
+                    {
+                        page.Background().AlignCenter().AlignMiddle().Width(280).Height(280).Image(watermarkPath).FitArea();
+                    }
+
                     page.Header().Row(row =>
                     {
                         // Left logo and licence
-                        row.ConstantColumn(100).Column(col =>
+                        row.ConstantItem(100).Column(col =>
                         {
                             var logoPath = Path.Combine(_env.WebRootPath ?? string.Empty, "images", "Ganesha.png");
                             if (File.Exists(logoPath))
@@ -45,7 +52,7 @@ namespace WebApp.Services.Pdf
                         });
 
                         // Center title and company
-                        row.RelativeColumn().Column(col =>
+                        row.RelativeItem().Column(col =>
                         {
                             col.Item().Text("ESTIMATE").FontSize(12).AlignCenter().Bold();
                             col.Item().Text(model.CompanyName).FontSize(16).Bold().AlignCenter();
@@ -53,7 +60,7 @@ namespace WebApp.Services.Pdf
                         });
 
                         // Right: BillNo and Date
-                        row.ConstantColumn(140).Column(col =>
+                        row.ConstantItem(140).Column(col =>
                         {
                             col.Item().Text("Bill No : " + model.BillNo).AlignRight();
                             col.Item().Text("Date : " + model.BillDate.ToString("dd MMM yyyy")).AlignRight();
@@ -67,20 +74,20 @@ namespace WebApp.Services.Pdf
                         {
                             cu.Item().Row(r =>
                             {
-                                r.ConstantColumn(40).Column(left =>
+                                r.ConstantItem(40).Column(left =>
                                 {
                                     left.Item().Text("Name").Bold().FontSize(9);
                                 });
-                                r.RelativeColumn().Column(left =>
+                                r.RelativeItem().Column(left =>
                                 {
                                     left.Item().Text(model.CustomerName).FontSize(9);
                                 });
 
-                                r.ConstantColumn(50).Column(left =>
+                                r.ConstantItem(50).Column(left =>
                                 {
                                     left.Item().Text("Phone No: ").Bold().FontSize(9);
                                 });
-                                r.ConstantColumn(100).Column(right =>
+                                r.ConstantItem(100).Column(right =>
                                 {
                                     if (!string.IsNullOrWhiteSpace(model.CustomerMobile))
                                         right.Item().Text(model.CustomerMobile).AlignRight().FontSize(9);
@@ -94,7 +101,7 @@ namespace WebApp.Services.Pdf
                                 {
                                     addr.Item().Text("Address").Bold().FontSize(9);
                                 });
-                                r2.RelativeColumn().Column(addr =>
+                                r2.RelativeItem().Column(addr =>
                                 {
                                     addr.Item().Text(model.CustomerAddress).FontSize(9);
                                 });
@@ -154,6 +161,12 @@ namespace WebApp.Services.Pdf
 
                             // Use shared cell style to ensure full border
                             // (Kept local function removed - use PdfServiceShared.TableCellStyle)
+                        });
+
+                        col.Item().PaddingTop(8).Column(terms =>
+                        {
+                            terms.Item().Text("Terms and conditions").Bold().FontSize(9);
+                            terms.Item().Text(PdfServiceShared.TermsAndConditions).FontSize(8);
                         });
                     });
 

@@ -7,7 +7,7 @@ namespace WebApp.Models
         public int QtyPerType { get; set; }     // column 3
         public int ItemTypeId { get; set; }     // column 4
         public int ConversionId { get; set; }   // column 5
-        public string TypeName { get; set; }    // column 6
+        public string TypeName { get; set; } = string.Empty; // column 6
     }
 
 }

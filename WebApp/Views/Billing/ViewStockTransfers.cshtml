@@ -10,24 +10,14 @@
     </div>
      <div class="row mb-2">
         <div class="col-md-3">
-            <label>From Godown</label>
-            <select id="filterFromGodown" class="form-control">
-                <option value="">-- All --</option>
-                @foreach (var g in ViewBag.Godowns as List<WebApp.Models.FwMasterGodown> ?? new List<WebApp.Models.FwMasterGodown>())
-                {
-                    <option value="@g.Id">@g.GodownDescription</option>
-                }
-            </select>
+            <label for="filterFromGodownSearch">From Godown</label>
+            <input id="filterFromGodown" type="hidden" />
+            <input id="filterFromGodownSearch" class="form-control" placeholder="Search godown or leave blank for all" autocomplete="off" data-master-autocomplete data-target-id="filterFromGodown" data-autocomplete-url="@Url.Action("SuggestGodowns", "Masters")" data-min-length="0" />
         </div>
         <div class="col-md-3">
-            <label>To Godown</label>
-            <select id="filterToGodown" class="form-control">
-                <option value="">-- All --</option>
-                @foreach (var g in ViewBag.Godowns as List<WebApp.Models.FwMasterGodown> ?? new List<WebApp.Models.FwMasterGodown>())
-                {
-                    <option value="@g.Id">@g.GodownDescription</option>
-                }
-            </select>
+            <label for="filterToGodownSearch">To Godown</label>
+            <input id="filterToGodown" type="hidden" />
+            <input id="filterToGodownSearch" class="form-control" placeholder="Search godown or leave blank for all" autocomplete="off" data-master-autocomplete data-target-id="filterToGodown" data-autocomplete-url="@Url.Action("SuggestGodowns", "Masters")" data-min-length="0" />
         </div>
         <div class="col-md-3">
             <label>From Date</label>

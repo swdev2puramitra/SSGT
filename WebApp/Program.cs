@@ -44,6 +44,8 @@ builder.Services.AddScoped<WebApp.Services.Pdf.EstimatePdfService>();
 builder.Services.AddScoped<WebApp.Services.Pdf.InvoiceInStatePdfService>();
 // Out-of-state invoice PDF service (renders IGST-only taxable summary)
 builder.Services.AddScoped<WebApp.Services.Pdf.InvoiceOutOfStatePdfService>();
+builder.Services.AddScoped<WebApp.Services.Pdf.HsnReportPdfService>();
+builder.Services.AddScoped<WebApp.Services.Pdf.TaxAmountReportPdfService>();
 // Register router/facade as the single IPdfService implementation
 builder.Services.AddScoped<WebApp.Services.Pdf.IPdfService, WebApp.Services.Pdf.PdfServiceRouter>();
 // Removed transitional renderer factory and renderer registrations - using PdfServiceRouter facade instead
@@ -60,7 +62,40 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
         options.Cookie.HttpOnly = true;
         options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest; // Allow HTTP/HTTPS based on request
         options.Cookie.SameSite = SameSiteMode.Lax; // More permissive for local testing
+        options.Events = new CookieAuthenticationEvents
+        {
+            OnRedirectToLogin = context =>
+            {
+                if (IsJsonRequest(context.Request))
+                {
+                    context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                    return context.Response.WriteAsJsonAsync(new
+                    {
+                        message = "Your sign-in is no longer valid. Sign in again, then retry. Your current form remains open."
+                    });
+                }
+
+                context.Response.Redirect(context.RedirectUri);
+                return Task.CompletedTask;
+            },
+            OnRedirectToAccessDenied = context =>
+            {
+                if (IsJsonRequest(context.Request))
+                {
+                    context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                    return context.Response.WriteAsJsonAsync(new { message = "You do not have permission to perform this action." });
+                }
+
+                context.Response.Redirect(context.RedirectUri);
+                return Task.CompletedTask;
+            }
+        };
     });
+
+static bool IsJsonRequest(HttpRequest request) =>
+    request.ContentType?.Contains("application/json", StringComparison.OrdinalIgnoreCase) == true ||
+    request.Headers.Accept.Any(value => value?.Contains("application/json", StringComparison.OrdinalIgnoreCase) == true) ||
+    string.Equals(request.Headers.XRequestedWith, "XMLHttpRequest", StringComparison.OrdinalIgnoreCase);
 
 builder.Services.AddAuthorization();
 

@@ -11,9 +11,12 @@
         categories: page.dataset.categoriesUrl,
         subcategories: page.dataset.subcategoriesUrl,
         update: page.dataset.updateUrl,
-        companyMargins: page.dataset.companyMarginsUrl
+        companyMargins: page.dataset.companyMarginsUrl,
+        editItem: page.dataset.itemEditUrl
     };
     const canUpdatePrices = page.dataset.canUpdatePrices === 'true';
+    const canManageItems = page.dataset.canManageItems === 'true';
+    const inactiveItemsOnly = page.dataset.inactiveOnly === 'true';
     const resultsElement = document.getElementById('inventoryResults');
     const saveButton = document.getElementById('saveInventoryPrices');
     const itemInput = document.getElementById('itemNameFilter');
@@ -37,6 +40,7 @@
         if (companyIdInput.value) params.companyId = companyIdInput.value;
         if (categoryIdInput.value) params.categoryId = categoryIdInput.value;
         if (subcategoryIdInput.value) params.subcategoryId = subcategoryIdInput.value;
+        if (inactiveItemsOnly) params.inactiveOnly = true;
         return params;
     }
 
@@ -56,8 +60,11 @@
             delay: 200,
             source: function (request, respond) {
                 const requestData = { term: request.term };
+                if (inactiveItemsOnly && settings.stockAware) requestData.inactiveOnly = true;
                 if (settings.categoryId) requestData.categoryId = settings.categoryId();
-                $.getJSON(url, requestData).done(respond).fail(function () { respond([]); });
+                $.getJSON(url, requestData).done(function (result) {
+                    respond(result && result.success ? (result.data || []) : []);
+                }).fail(function () { respond([]); });
             },
             focus: function (event, ui) {
                 event.preventDefault();
@@ -93,19 +100,20 @@
 
     function updateSummary(rows) {
         const totals = new Map();
-        rows.forEach(function (row) {
-            const parts = String(row.stockPosition || '').trim().split(/\s+/);
-            if (parts.length < 2) return;
-            const quantity = Number.parseInt(parts[0], 10);
-            if (!Number.isFinite(quantity)) return;
-            const unit = parts.slice(1).join(' ');
+        const visibleRows = Array.isArray(rows) ? rows : (table ? table.getData() : []);
+        visibleRows.forEach(function (row) {
+            const quantity = Number(row.firstLevelQuantity);
+            const unit = String(row.firstLevelUnit || '').trim();
+            if (!Number.isFinite(quantity) || quantity <= 0 || !unit) return;
             totals.set(unit, (totals.get(unit) || 0) + quantity);
         });
         const summary = Array.from(totals, function (entry) {
-            return entry[1] + ' ' + entry[0];
+            const unit = entry[0];
+            const pluralUnit = /s$/i.test(unit) ? unit : (/(x|z|ch|sh)$/i.test(unit) ? unit + 'es' : unit + 's');
+            return entry[1] + ' ' + (entry[1] === 1 ? unit : pluralUnit);
         });
-        const stockSummary = summary.length ? summary.join(' · ') : 'No stock summary for this page.';
-        resultsElement.textContent = 'Found ' + totalCount + ' item(s). ' + stockSummary;
+        const stockSummary = summary.length ? summary.join(' · ') : 'No first-level stock on this page.';
+        resultsElement.textContent = 'Found ' + totalCount + ' item(s). First-level stock on this page: ' + stockSummary;
     }
 
     function priceColumn(title, field) {
@@ -315,51 +323,99 @@
         TabulatorHelper.createTabulator('#inventoryGrid', {
             ajaxURL: urls.inventory,
             ajaxConfig: 'GET',
-            pagination: 'remote',
+            ajaxParams: filters(),
+            pagination: true,
+            paginationMode: 'remote',
             paginationSize: 20,
-            paginationSizeSelector: [10, 20, 50, 100],
-            paginationDataSent: { page: 'page', size: 'pageSize' },
+            paginationSizeSelector: [20, 50, 100],
+            dataSendParams: { page: 'page', size: 'pageSize' },
+            dataReceiveParams: { last_page: 'totalPages' },
             paginationDataReceived: { data: 'data', last_page: 'totalPages', current_page: 'page' },
             layout: 'fitColumns',
             placeholder: 'No inventory items match these filters.',
+            rowFormatter: function (row) {
+                if (typeof window.applyItemStockRowStatus === 'function') {
+                    const rowData = row.getData();
+                    window.applyItemStockRowStatus(row, {
+                        availableQuantity: rowData.firstLevelQuantity
+                    });
+                }
+            },
             columns: [
                 { title: 'Sl. No.', field: 'slNo', width: 35, hozAlign: 'center', headerSort: false },
                 { title: 'Item Code', field: 'itemCode', width: 90 },
-                { title: 'Item Name', field: 'itemName', minWidth: 210 },
-                { title: 'Stock Position', field: 'stockPosition', width: 110 },
+                {
+                    title: 'Item Name',
+                    field: 'itemName',
+                    minWidth: 210,
+                    variableHeight: true,
+                    formatter: 'textarea'
+                },
+                {
+                    title: 'Stock Position',
+                    field: 'stockPosition',
+                    width: 110,
+                    variableHeight: true,
+                    formatter: 'textarea'
+                },
                 priceColumn('Whole Sale Price', 'wholeSalePrice'),
                 priceColumn('Semi Whole Sale Price', 'semiWholeSalePrice'),
                 priceColumn('Retail Price', 'retailPrice'),
                 { title: 'Company Name', field: 'companyName', minWidth: 100 },
                 { title: 'Category', field: 'categoryName', minWidth: 120 },
-                { title: 'Subcategory', field: 'subCategoryName', minWidth: 100 },
-                { title: 'Conversion Name', field: 'conversionName', minWidth: 100 },
-                { title: 'Contains', field: 'contains', minWidth: 100 },
                 {
-                    title: 'View',
-                    width: 80,
+                    title: 'Subcategory',
+                    field: 'subCategoryName',
+                    minWidth: 100,
+                    variableHeight: true,
+                    formatter: 'textarea'
+                },
+                {
+                    title: 'Conversion Name',
+                    field: 'conversionName',
+                    minWidth: 100,
+                    variableHeight: true,
+                    formatter: 'textarea'
+                },
+                { title: 'Contains', field: 'contains', minWidth: 100 },
+                ...(canManageItems ? [{
+                    title: 'Edit',
+                    width: 75,
                     hozAlign: 'center',
                     headerSort: false,
-                    formatter: function () {
+                    formatter: function (cell) {
                         const button = document.createElement('button');
                         button.type = 'button';
-                        button.className = 'btn btn-sm btn-outline-info';
-                        button.textContent = 'View';
+                        button.className = 'btn btn-sm btn-outline-primary';
+                        button.textContent = 'Edit';
+                        button.addEventListener('click', function (event) {
+                            event.stopPropagation();
+                            const rowData = cell.getRow().getData();
+                            const itemId = Number(rowData?.itemId);
+                            if (!Number.isInteger(itemId) || itemId <= 0) {
+                                showMessage('Unable to open this item for editing.', true);
+                                return;
+                            }
+                            const url = new URL(urls.editItem, window.location.origin);
+                            url.searchParams.set('itemId', String(itemId));
+                            window.location.assign(url.toString());
+                        });
                         return button;
-                    },
-                    cellClick: function (_event, cell) {
-                        showItemDetails(cell.getRow().getData());
                     }
-                }
+                }] : [])
             ],
             ajaxResponse: function (_url, _params, response) {
                 totalCount = Number(response?.total || 0);
                 showMessage('Found ' + totalCount + ' item(s).', false);
-                return response?.data || [];
+                return response || { data: [], page: 1, totalPages: 1, total: 0 };
             }
         }).then(function (grid) {
             table = grid;
             table.on('dataLoaded', updateSummary);
+            table.on('pageLoaded', function () {
+                updateSummary(table.getRows('active').map(function (row) { return row.getData(); }));
+            });
+            updateSummary(table.getData());
             if (saveButton) saveButton.disabled = true;
         }).catch(function (error) {
             showMessage('Unable to load the inventory grid.', true);

@@ -93,18 +93,18 @@ namespace WebApp.Models
 
         // Foreign key relationships
         [ForeignKey("BillId")]
-        public virtual FwBill Bill { get; set; }
+        public virtual FwBill Bill { get; set; } = null!;
 
         [ForeignKey("ItemId")]
-        public virtual FwMasterItem Item { get; set; }
+        public virtual FwMasterItem Item { get; set; } = null!;
 
         [ForeignKey("GodownId")]
-        public virtual FwMasterGodown Godown { get; set; }
+        public virtual FwMasterGodown Godown { get; set; } = null!;
 
         [ForeignKey("PackedByUserId")]
-        public virtual FwUserDetail PackedByUser { get; set; }
+        public virtual FwUserDetail PackedByUser { get; set; } = null!;
 
         [ForeignKey("ModifiedByUserId")]
-        public virtual FwUserDetail ModifiedByUser { get; set; }
+        public virtual FwUserDetail ModifiedByUser { get; set; } = null!;
     }
 }

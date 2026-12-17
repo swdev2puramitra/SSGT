@@ -50,6 +50,17 @@
     color: #0dcaf0 !important;
 }
 
+/* Preserve the editable Dispatch column on narrow screens; let the user scroll the grid. */
+.packing-dashboard .packing-tabulator-grid {
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+}
+
+.packing-dashboard .packing-tabulator-grid .tabulator {
+    min-width: 980px;
+}
+
 .dashboard-header {
     margin-bottom: 12px;
     padding-bottom: 10px;

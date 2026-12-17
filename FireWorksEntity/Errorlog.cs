@@ -13,7 +13,12 @@ namespace FireWorksEntity
             {
                 if (ex.Message.Trim() == "Thread was being aborted.".Trim())
                     return;
-                SqlConnection con = new SqlConnection(ConfigurationManager.ConnectionStrings["FireWorks.Properties.Settings.FireworksConnectionString"].ToString());
+                string connection = ConfigurationManager.ConnectionStrings["Development.FireworksConnectionString"].ConnectionString.ToString();
+                if (FireworksAppStatus.IsReleaseMode)
+                {
+                    connection = ConfigurationManager.ConnectionStrings["Production.FireworksConnectionString"].ConnectionString.ToString();
+                }
+                SqlConnection con = new SqlConnection(connection);
                 SqlCommand cmd = new SqlCommand();
                 cmd.Connection = con;
                 cmd.Parameters.Add("@UserID", SqlDbType.VarChar).Value = UserId;

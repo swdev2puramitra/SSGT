@@ -8,6 +8,99 @@
     var stockId = document.getElementById('stockId');
     var message = document.getElementById('stockFormMessage');
     var itemRequestVersion = 0;
+    var stockDraftKey = 'webapp.stockReceipt.draft.v1';
+    var suppressDraftSave = false;
+
+    function saveDraft() {
+        if (suppressDraftSave || config.editStockId || !getGrid()) return;
+        try {
+            var rows = getGrid().getData().filter(function (row) { return Number(row.itemId) > 0; });
+            var hasHeaderData = document.getElementById('godownId').value ||
+                document.getElementById('stockFromCompanyId').value ||
+                document.getElementById('invoiceNo').value ||
+                document.getElementById('comments').value;
+            if (!rows.length && !hasHeaderData) {
+                clearDraft();
+                return;
+            }
+            var draft = {
+                savedAt: Date.now(),
+                godownId: document.getElementById('godownId').value,
+                godownSearch: document.getElementById('godownSearch').value,
+                stockFrom: document.getElementById('stockFrom').value,
+                stockFromCompanyId: document.getElementById('stockFromCompanyId').value,
+                invoiceNo: document.getElementById('invoiceNo').value,
+                arrivalDate: document.getElementById('arrivalDate').value,
+                comments: document.getElementById('comments').value,
+                rows: rows
+            };
+            sessionStorage.setItem(stockDraftKey, JSON.stringify(draft));
+        } catch (_error) { /* Storage may be unavailable; keep the live form usable. */ }
+    }
+
+    function clearDraft() {
+        try { sessionStorage.removeItem(stockDraftKey); } catch (_error) { }
+    }
+
+    function restoreDraft() {
+        if (config.editStockId) return;
+        try {
+            var draft = JSON.parse(sessionStorage.getItem(stockDraftKey) || 'null');
+            if (!draft || Date.now() - Number(draft.savedAt || 0) > 24 * 60 * 60 * 1000) {
+                clearDraft();
+                return;
+            }
+            suppressDraftSave = true;
+            document.getElementById('godownId').value = draft.godownId || '';
+            document.getElementById('godownSearch').value = draft.godownSearch || '';
+            document.getElementById('stockFrom').value = draft.stockFrom || '';
+            document.getElementById('stockFromCompanyId').value = draft.stockFromCompanyId || '';
+            document.getElementById('invoiceNo').value = draft.invoiceNo || '';
+            document.getElementById('arrivalDate').value = draft.arrivalDate || document.getElementById('arrivalDate').value;
+            document.getElementById('comments').value = draft.comments || '';
+            getGrid().setData(Array.isArray(draft.rows) ? draft.rows : []);
+            showMessage('Recovered your unsaved stock entry from this tab.', false);
+        } catch (_error) {
+            clearDraft();
+        } finally {
+            suppressDraftSave = false;
+        }
+    }
+
+    function readJsonResponse(response) {
+        var contentType = response.headers.get('content-type') || '';
+        return response.text().then(function (text) {
+            var result;
+            try {
+                result = text ? JSON.parse(text) : null;
+            } catch (_error) {
+                if (response.redirected || contentType.indexOf('text/html') >= 0) {
+                    throw new Error('The request returned a sign-in or error page instead of data. Refresh the page and sign in again if prompted.');
+                }
+                throw new Error('The server returned an incomplete response. Check View Stock List before retrying the save.');
+            }
+
+            if (!response.ok) {
+                if (response.status === 401) {
+                    throw new Error('Your sign-in needs to be renewed. Sign in again; your unsaved stock entry will be restored in this tab.');
+                }
+                throw new Error(result && result.message ? result.message : 'Request failed (' + response.status + ').');
+            }
+            if (result === null) {
+                throw new Error('The server returned an empty response. Check View Stock List before retrying the save.');
+            }
+            return result;
+        });
+    }
+
+    function fetchJson(url, options) {
+        var requestOptions = options || {};
+        requestOptions.headers = Object.assign({
+            'Accept': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest'
+        }, requestOptions.headers || {});
+        return fetch(url, requestOptions).then(readJsonResponse);
+    }
 
     function showMessage(text, isError) {
         message.textContent = text;
@@ -33,8 +126,7 @@
     }
 
     function getItemTypes(itemId) {
-        return fetch(config.itemTypesUrl + '?itemId=' + encodeURIComponent(itemId))
-            .then(function (response) { return response.json(); })
+        return fetchJson(config.itemTypesUrl + '?itemId=' + encodeURIComponent(itemId))
             .then(function (result) {
                 return (result && result.success ? result.data : []).map(function (type) {
                     return {
@@ -89,8 +181,7 @@
         var lowestQuantity = Number(rowData.quantity) || 0;
         if (!rowData.itemId || lowestQuantity <= 0 || !config.itemDescriptionUrl) return;
 
-        fetch(config.itemDescriptionUrl + '?itemId=' + encodeURIComponent(rowData.itemId) + '&quantity=' + encodeURIComponent(lowestQuantity))
-            .then(function (response) { return response.json(); })
+        fetchJson(config.itemDescriptionUrl + '?itemId=' + encodeURIComponent(rowData.itemId) + '&quantity=' + encodeURIComponent(lowestQuantity))
             .then(function (result) {
                 row.update({ stockDescription: result.success ? (result.data || '') : '' });
             })
@@ -173,7 +264,8 @@
         function showSuggestions(result, term) {
             if (version !== itemRequestVersion || input.value.trim() !== term) return;
             hideList();
-            (result || []).forEach(function (option) {
+            var options = result && result.success ? result.data : result;
+            (options || []).forEach(function (option) {
                 var button = document.createElement('button');
                 button.type = 'button';
                 button.className = 'btn btn-link text-start w-100 p-1 ' + window.itemAutocompleteStatusClass(option);
@@ -197,10 +289,12 @@
             hideList();
             if (term.length < 2) return;
             timer = setTimeout(function () {
-                fetch(config.suggestItemsUrl + '?term=' + encodeURIComponent(term))
-                    .then(function (response) { return response.json(); })
+                fetchJson(config.suggestItemsUrl + '?term=' + encodeURIComponent(term))
                     .then(function (result) { showSuggestions(result, term); })
-                    .catch(hideList);
+                    .catch(function (error) {
+                        hideList();
+                        showMessage(error.message || 'Unable to load item suggestions.', true);
+                    });
             }, 250);
         });
 
@@ -230,61 +324,64 @@
     }
 
     function createItemTypeEditor(cell, onRendered, success, cancel) {
-        var select = document.createElement('select');
+        var input = document.createElement('input');
         var row = cell.getRow();
         var rowData = row.getData();
-        select.className = 'form-select form-select-sm';
+        input.className = 'form-control form-control-sm';
+        input.autocomplete = 'off';
 
         function populate(types) {
-            select.replaceChildren(new Option('-- Select Type --', '0'));
-            types.forEach(function (type) {
-                select.appendChild(new Option(type.typeName, type.itemTypeId));
-            });
-            select.value = String(row.getData().itemTypeId || 0);
-            select.disabled = Boolean(row.getData().quantityConverted) || !types.length;
+            input.disabled = Boolean(row.getData().quantityConverted) || !types.length;
+            var selectedType = types.find(function (type) { return type.itemTypeId === Number(row.getData().itemTypeId); });
+            input.value = selectedType ? selectedType.typeName : '';
         }
 
         var types = rowData.typeOptions || [];
         if (types.length) {
             populate(types);
         } else if (rowData.itemId) {
-            select.disabled = true;
+            input.disabled = true;
             getItemTypes(rowData.itemId).then(function (loadedTypes) {
                 setItemTypes(row, loadedTypes, rowData.itemTypeId);
                 populate(loadedTypes);
-                select.disabled = false;
+                input.disabled = false;
             });
         } else {
             populate([]);
         }
 
-        select.addEventListener('change', function () {
-            var selectedType = (row.getData().typeOptions || []).find(function (type) {
-                return type.itemTypeId === Number(select.value);
-            });
+        function chooseType(selectedType) {
+            if (!selectedType) return;
             var enteredQuantity = Number(row.getData().enteredQuantity) || 1;
             var normalizedQuantity = enteredQuantity * (selectedType ? selectedType.qtyPerType : 1);
             row.update({
-                itemTypeId: Number(select.value),
+                itemTypeId: Number(selectedType.itemTypeId),
                 itemTypeName: selectedType ? selectedType.typeName : '',
                 qtyPerType: selectedType ? selectedType.qtyPerType : 1,
                 quantity: normalizedQuantity,
                 stockDescription: ''
             });
             refreshDetails(row);
-            success(selectedType ? selectedType.typeName : '');
+            input.value = selectedType.typeName;
+            success(selectedType.typeName);
+        }
+        jQuery(input).autocomplete({
+            minLength: 0,
+            source: function (request, respond) {
+                var term = request.term.toLocaleLowerCase();
+                respond((row.getData().typeOptions || []).filter(function (type) { return type.typeName.toLocaleLowerCase().includes(term); })
+                    .map(function (type) { return { label: type.typeName, value: type.typeName, type: type }; }));
+            },
+            select: function (_event, ui) { input.value = ui.item.value; chooseType(ui.item.type); return false; }
         });
-        select.addEventListener('blur', function () {
-            if (select.value) {
-                var selectedType = (row.getData().typeOptions || []).find(function (type) {
-                    return type.itemTypeId === Number(select.value);
-                });
-                success(selectedType ? selectedType.typeName : '');
-            }
+        input.addEventListener('blur', function () {
+            var selectedType = (row.getData().typeOptions || []).find(function (type) { return type.typeName === input.value; });
+            if (selectedType) chooseType(selectedType);
+            else input.value = row.getData().itemTypeName || '';
         });
-        select.addEventListener('keydown', function (event) { if (event.key === 'Escape') cancel(); });
-        onRendered(function () { select.focus(); });
-        return select;
+        input.addEventListener('keydown', function (event) { if (event.key === 'Escape') cancel(); });
+        onRendered(function () { input.focus(); input.select(); });
+        return input;
     }
 
     function createQuantityEditor(cell, onRendered, success, cancel) {
@@ -325,6 +422,7 @@
 
         window._stockReceiptGrid = new Tabulator('#stockReceiptGrid', {
             layout: 'fitColumns',
+            editTriggerEvent: 'click',
             placeholder: 'No stock items added',
             reactiveData: true,
             index: 'id',
@@ -340,8 +438,7 @@
                         var span = document.createElement('span');
                         span.textContent = row.stockDescription || '-';
                         if (!row.stockDescription && row.itemId && row.quantity && config.itemDescriptionUrl) {
-                            fetch(config.itemDescriptionUrl + '?itemId=' + encodeURIComponent(row.itemId) + '&quantity=' + encodeURIComponent(row.quantity))
-                                .then(function (response) { return response.json(); })
+                            fetchJson(config.itemDescriptionUrl + '?itemId=' + encodeURIComponent(row.itemId) + '&quantity=' + encodeURIComponent(row.quantity))
                                 .then(function (result) {
                                     span.textContent = result.success && result.data ? result.data : '-';
                                     row.stockDescription = span.textContent;
@@ -357,7 +454,13 @@
                 if (!row.getData().id) row.update({ id: Date.now() + Math.random() });
             }
         });
+        window._stockReceiptGrid.on('cellTap', function (_event, cell) {
+            var definition = cell.getColumn().getDefinition();
+            if (definition && definition.editor && !cell.getElement().classList.contains('tabulator-editing')) cell.edit();
+        });
+        window._stockReceiptGrid.on('dataChanged', saveDraft);
         loadForEdit();
+        if (!config.editStockId) restoreDraft();
     }
 
     function addBlankRow() {
@@ -368,8 +471,7 @@
 
     function loadForEdit() {
         if (!config.editStockId) return;
-        fetch(config.receiptUrl + '?stockId=' + encodeURIComponent(config.editStockId))
-            .then(function (response) { return response.json(); })
+        fetchJson(config.receiptUrl + '?stockId=' + encodeURIComponent(config.editStockId))
             .then(function (row) {
                 stockId.value = row.stockId;
                 var gridRows = (row.items || []).map(function (item, index) {
@@ -396,7 +498,12 @@
                 var godownSelect = document.getElementById('godownId');
                 godownSelect.value = row.godownId;
                 godownSelect.disabled = true;
+                var selectedGodown = (config.godowns || []).find(function (godown) { return Number(godown.id) === Number(row.godownId); });
+                document.getElementById('godownSearch').value = selectedGodown ? selectedGodown.name : '';
+                document.getElementById('godownSearch').disabled = true;
                 document.getElementById('stockFrom').value = row.stockFrom || '';
+                var selectedCompany = (config.companies || []).find(function (company) { return company.name === row.stockFrom; });
+                document.getElementById('stockFromCompanyId').value = selectedCompany ? selectedCompany.id : '';
                 document.getElementById('invoiceNo').value = row.invoiceNo || '';
                 document.getElementById('arrivalDate').value = row.arrivalDate || '';
                 document.getElementById('comments').value = row.comments || '';
@@ -408,6 +515,15 @@
         addBlankRow();
     });
 
+    ['godownSearch', 'godownId', 'stockFrom', 'stockFromCompanyId', 'invoiceNo', 'arrivalDate', 'comments'].forEach(function (id) {
+        var field = document.getElementById(id);
+        if (field) {
+            field.addEventListener('input', saveDraft);
+            field.addEventListener('change', saveDraft);
+            field.addEventListener('master-autocomplete-selected', saveDraft);
+        }
+    });
+
     form.addEventListener('submit', function (event) {
         event.preventDefault();
         hideMessage();
@@ -415,6 +531,14 @@
         var itemIds = {};
         if (!rows.length) {
             showMessage('Add at least one stock item.', true);
+            return;
+        }
+        if (!document.getElementById('godownId').value) {
+            showMessage('Select a valid godown from the suggestions.', true);
+            return;
+        }
+        if (!document.getElementById('stockFromCompanyId').value) {
+            showMessage('Select a valid company from the suggestions.', true);
             return;
         }
         for (var i = 0; i < rows.length; i++) {
@@ -450,29 +574,30 @@
             })
         };
 
-        fetch(config.saveUrl, {
+        fetchJson(config.saveUrl, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'RequestVerificationToken': getToken() },
             body: JSON.stringify(payload)
         })
-            .then(function (response) {
-                return response.json().then(function (result) {
-                    if (!response.ok) throw new Error(result.message || 'Unable to save stock.');
-                    return result;
-                });
-            })
-            .then(function () { showMessage('Stock saved successfully.', false); resetForm(); })
+            .then(function () { clearDraft(); showMessage('Stock saved successfully.', false); resetForm(); })
             .catch(function (error) { showMessage(error.message, true); });
     });
 
     function resetForm() {
+        suppressDraftSave = true;
+        clearDraft();
         form.reset();
         stockId.value = '';
         getGrid().setData([]);
         document.getElementById('arrivalDate').value = new Date().toISOString().slice(0, 10);
         config.editStockId = '';
         document.getElementById('godownId').disabled = false;
+        document.getElementById('godownSearch').disabled = false;
+        document.getElementById('godownSearch').value = '';
+        document.getElementById('stockFromCompanyId').value = '';
+        document.getElementById('stockFrom').value = '';
         window.history.replaceState({}, document.title, window.location.pathname);
+        suppressDraftSave = false;
     }
 
     document.getElementById('clearStockButton').addEventListener('click', function () {

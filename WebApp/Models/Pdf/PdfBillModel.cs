@@ -23,6 +23,8 @@ namespace WebApp.Models.Pdf
         public string CustomerAddress { get; set; } = string.Empty;
         public bool IsInState { get; set; }
         public decimal TotalAmount { get; set; }
+        public decimal DiscountPercentage { get; set; }
+        public decimal DiscountAmount { get; set; }
         // Persisted tax-inclusive invoice total, when rendering an invoice.
         public decimal? InvoiceTotal { get; set; }
         public decimal AmountPaid { get; set; }

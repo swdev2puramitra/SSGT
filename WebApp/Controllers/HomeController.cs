@@ -132,11 +132,11 @@ namespace WebApp.Controllers
             catch (Exception ex)
             {
                 var userId = User?.FindFirst("UserId")?.Value ?? User?.Identity?.Name ?? "Unknown";
-                _errorLogService.LogErrorAsync(
+                await _errorLogService.LogErrorAsync(
                     userId,
                     "HomeController.ViewBills",
                     null,
-                    ex).ConfigureAwait(false);
+                    ex);
                 System.Diagnostics.Debug.WriteLine($"Error loading packing dashboard: {ex.Message}");
                 ViewBag.Bills = new List<BillsListDto>();
                 ViewBag.Error = "Error loading bills. Please try again.";
@@ -158,6 +158,7 @@ namespace WebApp.Controllers
                     .Select(b => new BillsQueryItem
                     {
                         BillId = b.BillId,
+                        InvoiceId = b.InvoiceId,
                         BillNo = b.BillNo,
                         DispatchStatus = b.DispatchStatus,
                         TotalBillAmount = b.TotalBillAmount,
@@ -186,6 +187,7 @@ namespace WebApp.Controllers
                 {
                     SlNo = ((page - 1) * pageSize) + idx + 1,
                     BillId = b.BillId,
+                    InvoiceId = b.InvoiceId,
                     BillNo = b.BillNo,
                     CustomerName = b.CustomerName,
                     CustAddress = b.CustAddress,
@@ -208,11 +210,11 @@ namespace WebApp.Controllers
             catch (Exception ex)
             {
                 var userId = User?.FindFirst("UserId")?.Value ?? User?.Identity?.Name ?? "Unknown";
-                _errorLogService.LogErrorAsync(
+                await _errorLogService.LogErrorAsync(
                     userId,
                     "HomeController.BillsData",
                     $"Page={page}, PageSize={pageSize}",
-                    ex).ConfigureAwait(false);
+                    ex);
                 System.Diagnostics.Debug.WriteLine($"Error fetching bills page: {ex.Message}");
                 return Json(new { success = false, message = "Error fetching bills" });
             }
@@ -230,6 +232,7 @@ namespace WebApp.Controllers
                             select new
                             {
                                 BillId = (long)b.BillId,
+                                InvoiceId = (long?)null,
                                 b.BillNo,
                                 TotalBillAmount = b.TotalBillAmount.HasValue && b.TotalBillAmount.Value != 0m
                                      ? b.TotalBillAmount
@@ -250,6 +253,7 @@ namespace WebApp.Controllers
                            select new
                            {
                                BillId = (long)i.BillId,
+                               InvoiceId = (long?)i.InvoiceId,
                                i.BillNo,
                                TotalBillAmount = i.TotalBillAmount.HasValue && i.TotalBillAmount.Value != 0m
                                     ? i.TotalBillAmount
@@ -267,24 +271,25 @@ namespace WebApp.Controllers
                            };
 
             // Ensure both sequences are the same concrete anonymous type shape before Union
-            var estimatesCast = estimates.Select(e => new { e.BillId, e.BillNo, e.TotalBillAmount, e.BillDate, e.IsEstimateInvoice, e.CustomerType, e.CustomerId, e.WayBill, e.InvoiceNo, e.InvoiceStatus, e.IsInState, e.IsVerified, e.DispatchStatus });
-            var invoicesCast = invoices.Select(i => new { i.BillId, i.BillNo, i.TotalBillAmount, i.BillDate, i.IsEstimateInvoice, i.CustomerType, i.CustomerId, i.WayBill, i.InvoiceNo, i.InvoiceStatus, i.IsInState, i.IsVerified, i.DispatchStatus });
+            var estimatesCast = estimates.Select(e => new { e.BillId, e.InvoiceId, e.BillNo, e.TotalBillAmount, e.BillDate, e.IsEstimateInvoice, e.CustomerType, e.CustomerId, e.WayBill, e.InvoiceNo, e.InvoiceStatus, e.IsInState, e.IsVerified, e.DispatchStatus });
+            var invoicesCast = invoices.Select(i => new { i.BillId, i.InvoiceId, i.BillNo, i.TotalBillAmount, i.BillDate, i.IsEstimateInvoice, i.CustomerType, i.CustomerId, i.WayBill, i.InvoiceNo, i.InvoiceStatus, i.IsInState, i.IsVerified, i.DispatchStatus });
             var combined = estimatesCast.Concat(invoicesCast);
 
             var q = from b in combined
                     join c in _context.FwMasterCustomers on b.CustomerId equals c.CustomerId
                     join billRef in _context.FwBills on b.BillId equals billRef.BillId into billj
                     from billRefx in billj.DefaultIfEmpty()
-                    where (!createdDate.HasValue || (b.BillDate != null && ((DateTime)b.BillDate).Date == createdDate.Value.Date))
+                    where (!createdDate.HasValue || b.BillDate.Date == createdDate.Value.Date)
                       && (string.IsNullOrEmpty(billNo) || b.BillNo == billNo)
                       && (!mobileNo.HasValue || (c.MobileNo ?? 0) == mobileNo.Value)
                       && (!customerType.HasValue || b.CustomerType == customerType.Value)
                       && (!isEstimate.HasValue || b.IsEstimateInvoice == isEstimate.Value.ToString())
-                      && (string.IsNullOrEmpty(name) || c.Name.Contains(name))
+                      && (string.IsNullOrEmpty(name) || (c.Name != null && c.Name.Contains(name)))
                       && (role == 1 || (b.IsEstimateInvoice == "E" && (b.DispatchStatus == "D" || b.DispatchStatus == "P")))
                     select new BillsQueryItem
                     {
                         BillId = b.BillId,
+                        InvoiceId = b.InvoiceId,
                         BillNo = b.BillNo,
                         TotalBillAmount = b.TotalBillAmount,
                         BillDate = b.BillDate,
@@ -304,6 +309,123 @@ namespace WebApp.Controllers
                     };
 
             return q;
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> DeleteBillDocument([FromBody] DeleteBillDocumentRequest request, CancellationToken cancellationToken = default)
+        {
+            if (!int.TryParse(User.FindFirstValue(ClaimTypes.Role), out var role) || role != 1)
+                return Forbid();
+            if (request is null || request.BillId <= 0)
+                return Json(new { success = false, message = "Invalid bill." });
+
+            await using var transaction = await _context.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
+            try
+            {
+                var bill = await _context.FwBills.FirstOrDefaultAsync(row => row.BillId == request.BillId, cancellationToken);
+                if (bill is null)
+                    return Json(new { success = false, message = "Bill not found." });
+
+                var removedAt = DateTime.Now;
+                if (bill.IsEstimateInvoice == "E")
+                {
+                    if (await _context.FwInvoices.AnyAsync(row => row.BillId == bill.BillId && row.IsEstimateInvoice == "I", cancellationToken))
+                        return Json(new { success = false, message = "This bill has invoice records and cannot be deleted as an estimate." });
+
+                    await _context.Database.ExecuteSqlInterpolatedAsync($@"
+                        INSERT INTO dbo.FW_Bills_Backup
+                        (BillId, BillNo, CustomerId, CustomerType, IsEstimateInvoice, BillAmount, DiscountPerItem, DiscountPercentage,
+                         IsInState, CustGSTIN, TotalBillAmount, AmountPaid, BalanceAmount, CreatedBy, CreatedDate, ModifiedBy, ModifiedDate,
+                         AddlDisc, FinalAmount, IsVerified, AddDesc, VerifiedBy, VerifiedDate, DispatchStatus, RemovedDate)
+                        SELECT BillId, BillNo, CustomerId, CustomerType, IsEstimateInvoice, BillAmount, DiscountPerItem, DiscountPercentage,
+                               IsInState, CustGSTIN, TotalBillAmount, AmountPaid, BalanceAmount, CreatedBy, CreatedDate, ModifiedBy, ModifiedDate,
+                               AddlDisc, FinalAmount, IsVerified, AddDesc, VerifiedBy, VerifiedDate, DispatchStatus, {removedAt}
+                        FROM dbo.FW_Bills WHERE BillId = {bill.BillId};", cancellationToken);
+                    await _context.Database.ExecuteSqlInterpolatedAsync($@"
+                        INSERT INTO dbo.FW_Bills_Backup_Items
+                        (BillId, ItemId, ItemTypeId, Quantity, ItemCost, TotalCost, CGST, SGST, IGST, SlNo, ChangedPrice,
+                         SellType, SellQty, OriginalCost, IsPriceModified, IsPacked, RemoveDt)
+                        SELECT BillId, ItemId, ItemTypeId, Quantity, ItemCost, TotalCost, CGST, SGST, IGST, SlNo, ChangedPrice,
+                               SellType, SellQty, OriginalCost, IsPriceModified, IsPacked, {removedAt}
+                        FROM dbo.FW_Bills_Items WHERE BillId = {bill.BillId};", cancellationToken);
+                    await _context.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM dbo.FW_Bills_Items WHERE BillId = {bill.BillId};", cancellationToken);
+                    await _context.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM dbo.FW_Bills WHERE BillId = {bill.BillId};", cancellationToken);
+                }
+                else if (bill.IsEstimateInvoice == "I")
+                {
+                    if (request.InvoiceId is not > 0)
+                        return Json(new { success = false, message = "Select an invoice to delete." });
+
+                    var invoice = await _context.FwInvoices.FirstOrDefaultAsync(row => row.InvoiceId == request.InvoiceId.Value &&
+                        row.BillId == bill.BillId && row.IsEstimateInvoice == "I", cancellationToken);
+                    if (invoice is null)
+                        return Json(new { success = false, message = "Invoice not found for this bill." });
+
+                    var latestInvoiceId = await _context.FwInvoices.AsNoTracking()
+                        .Where(row => row.BillId == bill.BillId && row.IsEstimateInvoice == "I")
+                        .OrderByDescending(row => row.CreatedDate).ThenByDescending(row => row.InvoiceId)
+                        .Select(row => (long?)row.InvoiceId).FirstOrDefaultAsync(cancellationToken);
+                    if (latestInvoiceId != invoice.InvoiceId)
+                        return Json(new { success = false, message = "Only the latest invoice for this bill can be deleted." });
+
+                    var splitHistoryExists = await _context.FwInvoiceSplitHistories.AnyAsync(row =>
+                        row.SourceInvoiceId == invoice.InvoiceId || row.SplitInvoiceId == invoice.InvoiceId, cancellationToken);
+                    if (splitHistoryExists)
+                        return Json(new { success = false, message = "This invoice is part of a split-invoice history and cannot be deleted." });
+
+                    await _context.Database.ExecuteSqlInterpolatedAsync($@"
+                        INSERT INTO dbo.FW_Invoice_Removed
+                        (InvoiceId, InvoiceNo, BillId, BillNo, CustomerId, CustomerType, IsEstimateInvoice, BillAmount, DiscountPerItem,
+                         DiscountPercentage, IsInState, CustGSTIN, TotalBillAmount, AmountPaid, BalanceAmount, CreatedBy, CreatedDate,
+                         ModifiedBy, ModifiedDate, Invoice, WayBill, VehicleNo, OwnerName, POS, StateCode, Pincode, Loc, is_json,
+                         InvoiceStatus, CancelledDate, CancelledBy, RemoveDt)
+                        SELECT InvoiceId, InvoiceNo, BillId, BillNo, CustomerId, CustomerType, IsEstimateInvoice, BillAmount, DiscountPerItem,
+                               DiscountPercentage, IsInState, CustGSTIN, TotalBillAmount, AmountPaid, BalanceAmount, CreatedBy, CreatedDate,
+                               ModifiedBy, ModifiedDate, Invoice, WayBill, VehicleNo, OwnerName, POS, StateCode, Pincode, Loc, is_json,
+                               InvoiceStatus, CancelledDate, CancelledBy, {removedAt}
+                        FROM dbo.FW_Invoice WHERE InvoiceId = {invoice.InvoiceId};", cancellationToken);
+                    await _context.Database.ExecuteSqlInterpolatedAsync($@"
+                        INSERT INTO dbo.FW_Invoice_Removed_Items
+                        (InvoiceId, BillId, ItemId, ItemTypeId, Quantity, ItemCost, TotalCost, CGST, SGST, IGST, SlNo, ChangedPrice,
+                         SellType, SellQty, OriginalCost, IsPriceModified, RemoveDt)
+                        SELECT InvoiceId, BillId, ItemId, ItemTypeId, Quantity, ItemCost, TotalCost, CGST, SGST, IGST, SlNo, ChangedPrice,
+                               SellType, SellQty, OriginalCost, IsPriceModified, {removedAt}
+                        FROM dbo.FW_Invoice_Items WHERE InvoiceId = {invoice.InvoiceId};", cancellationToken);
+                    await _context.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM dbo.FW_Invoice_Items WHERE InvoiceId = {invoice.InvoiceId};", cancellationToken);
+                    await _context.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM dbo.FW_Invoice WHERE InvoiceId = {invoice.InvoiceId};", cancellationToken);
+
+                    var currentDate = DateTime.Now;
+                    var currentFinYear = currentDate.Month <= 3 ? currentDate.Year - 1 : currentDate.Year;
+                    var sequenceText = !string.IsNullOrWhiteSpace(invoice.InvoiceNo) && char.IsLetter(invoice.InvoiceNo[0])
+                        ? invoice.InvoiceNo[1..]
+                        : invoice.InvoiceNo;
+                    if (int.TryParse(sequenceText, out var deletedSequence))
+                    {
+                        var invoiceCounter = await _context.FwMasterBills.FirstOrDefaultAsync(row =>
+                            row.FinYear == currentFinYear && row.BillType == "I", cancellationToken);
+                        if (invoiceCounter is not null && invoiceCounter.Bnumber == deletedSequence)
+                            invoiceCounter.Bnumber = Math.Max(0, invoiceCounter.Bnumber - 1);
+                    }
+
+                    bill.IsEstimateInvoice = "E";
+                    await _context.SaveChangesAsync(cancellationToken);
+                }
+                else
+                {
+                    return Json(new { success = false, message = "Unknown bill type." });
+                }
+
+                await transaction.CommitAsync(cancellationToken);
+                return Json(new { success = true });
+            }
+            catch (Exception ex)
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                await _errorLogService.LogErrorAsync(User.FindFirst("UserId")?.Value ?? "Unknown",
+                    "HomeController.DeleteBillDocument", $"BillId={request.BillId}; InvoiceId={request.InvoiceId}", ex);
+                return Json(new { success = false, message = "The document was not deleted. The transaction was rolled back; check database references and backup-table schema." });
+            }
         }
 
         [HttpPost]

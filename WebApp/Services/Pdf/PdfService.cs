@@ -26,6 +26,8 @@ namespace WebApp.Services.Pdf
 
         public async Task<byte[]> GeneratePdfAsync(PdfBillModel model, PdfTemplateType template)
         {
+            var watermarkPath = PdfServiceShared.GetWatermarkPath(_env.WebRootPath ?? string.Empty);
+
             // Use QuestPDF to generate an in-memory PDF
             var doc = Document.Create(container =>
             {
@@ -57,12 +59,17 @@ namespace WebApp.Services.Pdf
                             break;
                     }
 
+                    if (watermarkPath != null)
+                    {
+                        page.Background().AlignCenter().AlignMiddle().Width(280).Height(280).Image(watermarkPath).FitArea();
+                    }
+
                     page.Header().Row(row =>
                     {
                         // Unified header used for Estimate and Invoice to keep layouts consistent
                         // Left: logo if available
                         // use a slightly smaller constant column to avoid tight fits; keep image target small
-                        row.ConstantColumn(150).AlignMiddle().AlignLeft().PaddingLeft(2).Element(c =>
+                        row.ConstantItem(150).AlignMiddle().AlignLeft().PaddingLeft(2).Element(c =>
                         {
                             // Show Licence No on a single row above logo at top-left
                             c.Column(col =>
@@ -81,7 +88,7 @@ namespace WebApp.Services.Pdf
                         });
 
                         // Center: template title and company details
-                        row.RelativeColumn().Column(col =>
+                        row.RelativeItem().Column(col =>
                         {
                             if (template == PdfTemplateType.Estimate)
                             {
@@ -117,11 +124,11 @@ namespace WebApp.Services.Pdf
                         // Customer name and mobile on same row
                         col.Item().Row(r2 =>
                         {
-                            r2.RelativeColumn().Column(cu =>
+                            r2.RelativeItem().Column(cu =>
                             {
                                 cu.Item().Text("Customer: " + model.CustomerName).FontSize(10).Bold();
                             });
-                            r2.ConstantColumn(160).AlignRight().Text(x =>
+                            r2.ConstantItem(160).AlignRight().Text(x =>
                             {
                                 if (!string.IsNullOrWhiteSpace(model.CustomerMobile))
                                 {
@@ -133,8 +140,8 @@ namespace WebApp.Services.Pdf
                         // Address on the left and Customer GSTIN on the right, above the items table
                         col.Item().PaddingTop(3).Row(rr =>
                         {
-                            rr.RelativeColumn().Text("Address: " + model.CustomerAddress).FontSize(9);
-                            rr.ConstantColumn(200).AlignRight().Text(x =>
+                            rr.RelativeItem().Text("Address: " + model.CustomerAddress).FontSize(9);
+                            rr.ConstantItem(200).AlignRight().Text(x =>
                             {
                                 if (!string.IsNullOrWhiteSpace(model.CustomerGstin))
                                 {
@@ -146,7 +153,7 @@ namespace WebApp.Services.Pdf
 
                         col.Item().PaddingTop(6).Table(table =>
                         {
-                            // define columns to match requested order: Sl No, Item Name, HSN, Qty, Rate/Per, UPC, Discount, Taxable, GST%, CGST Amt, SGST Amt, Total
+                            // define columns to match requested order: Sl No, Item Name, HSN, Qty, Rate/Per, UPC, Taxable, GST%, CGST Amt, SGST Amt, Total
                             table.ColumnsDefinition(columns =>
                             {
                                 columns.ConstantColumn(28); // Sl No
@@ -155,7 +162,6 @@ namespace WebApp.Services.Pdf
                                 columns.ConstantColumn(48); // Qty
                                 columns.ConstantColumn(60); // Rate/Per
                                 columns.ConstantColumn(60); // UPC
-                                columns.ConstantColumn(50); // Discount
                                 columns.ConstantColumn(70); // Taxable
                                 columns.ConstantColumn(48); // GST%
                                 columns.ConstantColumn(60); // CGST Amt
@@ -165,7 +171,6 @@ namespace WebApp.Services.Pdf
 
                             // header
                             // Use shared TableCellStyle for consistent borders across templates
-                            static IContainer CellStyle(IContainer c) => PdfServiceShared.TableCellStyle(c);
                             table.Header(header =>
                             {
                                 header.Cell().Element(c => PdfServiceShared.TableCellStyle(c)).Text("Sl No");
@@ -174,7 +179,6 @@ namespace WebApp.Services.Pdf
                                 header.Cell().Element(c => PdfServiceShared.TableCellStyle(c)).AlignRight().Text("Qty");
                                 header.Cell().Element(c => PdfServiceShared.TableCellStyle(c)).AlignRight().Text("Rate/Per");
                                 header.Cell().Element(c => PdfServiceShared.TableCellStyle(c)).AlignRight().Text("UPC");
-                                header.Cell().Element(c => PdfServiceShared.TableCellStyle(c)).AlignRight().Text("Discount %");
                                 header.Cell().Element(c => PdfServiceShared.TableCellStyle(c)).AlignRight().Text("Taxable");
                                 header.Cell().Element(c => PdfServiceShared.TableCellStyle(c)).AlignRight().Text("GST %");
                                 header.Cell().Element(c => PdfServiceShared.TableCellStyle(c)).AlignRight().Text("CGST");
@@ -191,7 +195,6 @@ namespace WebApp.Services.Pdf
                                 table.Cell().Element(c => PdfServiceShared.TableCellStyle(c)).AlignRight().Text(it.NormalizedQuantity.ToString("0.##"));
                                 table.Cell().Element(c => PdfServiceShared.TableCellStyle(c)).AlignRight().Text(it.Rate.ToString("0.00") + " / " + it.TypeName);
                                 table.Cell().Element(c => PdfServiceShared.TableCellStyle(c)).AlignRight().Text(it.Upc);
-                                table.Cell().Element(c => PdfServiceShared.TableCellStyle(c)).AlignRight().Text(it.Discount.ToString("0.##") + " %");
                                 table.Cell().Element(c => PdfServiceShared.TableCellStyle(c)).AlignRight().Text(it.Taxable.ToString("0.00"));
                                 table.Cell().Element(c => PdfServiceShared.TableCellStyle(c)).AlignRight().Text(it.GstPercent.ToString("0.00") + " %");
                                 table.Cell().Element(c => PdfServiceShared.TableCellStyle(c)).AlignRight().Text(it.CgstAmount.ToString("0.00"));
@@ -204,7 +207,7 @@ namespace WebApp.Services.Pdf
                             // After rows, add sum row for taxable, CGST, SGST, Total
                             table.Footer(footer =>
                             {
-                                footer.Cell().ColumnSpan(7).Element(c => c.Border(0.5f).Padding(4).Text("Total").Bold());
+                                footer.Cell().ColumnSpan(6).Element(c => c.Border(0.5f).Padding(4).Text("Total").Bold());
                                 var sumTaxable = model.Items.Sum(x => x.Taxable);
                                 var sumCgst = model.Items.Sum(x => x.CgstAmount);
                                 var sumSgst = model.Items.Sum(x => x.SgstAmount);
@@ -224,7 +227,7 @@ namespace WebApp.Services.Pdf
                             col.Item().PaddingTop(6).Row(r =>
                             {
                                 // Left column: tax summary + bank details
-                                r.RelativeColumn().Column(left =>
+                                r.RelativeItem().Column(left =>
                                 {
                                     if (model.TaxSummaries != null && model.TaxSummaries.Any())
                                     {
@@ -282,32 +285,38 @@ namespace WebApp.Services.Pdf
                                 });
 
                                 // Right column: totals and stamp area
-                                r.ConstantColumn(220).Column(right =>
+                                r.ConstantItem(220).Column(right =>
                                 {
                                     right.Item().AlignRight().Row(rr =>
                                     {
-                                        rr.RelativeColumn().Text("Taxable value").FontSize(9);
-                                        rr.ConstantColumn(120).AlignRight().Text(model.TaxSummaries != null && model.TaxSummaries.Any() ? model.TaxSummaries.Sum(x => x.Taxable).ToString("0.00") : model.TotalAmount.ToString("0.00")).Bold().FontSize(10);
+                                        rr.RelativeItem().Text($"Discount ({model.DiscountPercentage:0.##}%)").FontSize(9);
+                                        rr.ConstantItem(120).AlignRight().Text(model.DiscountAmount.ToString("0.00")).FontSize(9);
+                                    });
+
+                                    right.Item().PaddingTop(4).AlignRight().Row(rr =>
+                                    {
+                                        rr.RelativeItem().Text("Taxable value").FontSize(9);
+                                        rr.ConstantItem(120).AlignRight().Text(model.TaxSummaries != null && model.TaxSummaries.Any() ? model.TaxSummaries.Sum(x => x.Taxable).ToString("0.00") : model.TotalAmount.ToString("0.00")).Bold().FontSize(10);
                                     });
 
                                     right.Item().PaddingTop(4).Row(rr =>
                                     {
-                                        rr.RelativeColumn().Text("CGST").FontSize(9);
-                                        rr.ConstantColumn(120).AlignRight().Text(model.TaxSummaries != null && model.TaxSummaries.Any() ? model.TaxSummaries.Sum(x => x.CgstAmount).ToString("0.00") : "0.00").FontSize(9);
+                                        rr.RelativeItem().Text("CGST").FontSize(9);
+                                        rr.ConstantItem(120).AlignRight().Text(model.TaxSummaries != null && model.TaxSummaries.Any() ? model.TaxSummaries.Sum(x => x.CgstAmount).ToString("0.00") : "0.00").FontSize(9);
                                     });
 
                                     right.Item().PaddingTop(2).Row(rr =>
                                     {
-                                        rr.RelativeColumn().Text("SGST").FontSize(9);
-                                        rr.ConstantColumn(120).AlignRight().Text(model.TaxSummaries != null && model.TaxSummaries.Any() ? model.TaxSummaries.Sum(x => x.SgstAmount).ToString("0.00") : "0.00").FontSize(9);
+                                        rr.RelativeItem().Text("SGST").FontSize(9);
+                                        rr.ConstantItem(120).AlignRight().Text(model.TaxSummaries != null && model.TaxSummaries.Any() ? model.TaxSummaries.Sum(x => x.SgstAmount).ToString("0.00") : "0.00").FontSize(9);
                                     });
 
                                     right.Item().PaddingTop(6).Column(colu =>
                                     {
                                         colu.Item().Row(rr =>
                                         {
-                                            rr.RelativeColumn().Text("Invoice value").Bold().FontSize(10);
-                                            rr.ConstantColumn(120).AlignRight().Text(x =>
+                                            rr.RelativeItem().Text("Invoice value").Bold().FontSize(10);
+                                            rr.ConstantItem(120).AlignRight().Text(x =>
                                             {
                                                 var invoiceValue = model.InvoiceTotal ?? (model.TotalAmount + (model.TaxSummaries != null ? model.TaxSummaries.Sum(x => x.TotalTax) : 0m));
                                                 x.Span(invoiceValue.ToString("0.00")).Bold().FontSize(10);
@@ -317,14 +326,14 @@ namespace WebApp.Services.Pdf
                                         // Show Amount Paid (advance) and Balance (Total - Paid)
                                         colu.Item().PaddingTop(6).Row(rrp =>
                                         {
-                                            rrp.RelativeColumn().Text("Amount Paid").FontSize(9);
-                                            rrp.ConstantColumn(120).AlignRight().Text((model.AmountPaid).ToString("0.00")).FontSize(9);
+                                            rrp.RelativeItem().Text("Amount Paid").FontSize(9);
+                                            rrp.ConstantItem(120).AlignRight().Text((model.AmountPaid).ToString("0.00")).FontSize(9);
                                         });
 
                                         colu.Item().Row(rrb =>
                                         {
-                                            rrb.RelativeColumn().Text("Balance").Bold().FontSize(10);
-                                            rrb.ConstantColumn(120).AlignRight().Text((model.BalanceAmount).ToString("0.00")).Bold().FontSize(10);
+                                            rrb.RelativeItem().Text("Balance").Bold().FontSize(10);
+                                            rrb.ConstantItem(120).AlignRight().Text((model.BalanceAmount).ToString("0.00")).Bold().FontSize(10);
                                         });
 
                                         colu.Item().Container().BorderBottom(1.2f).BorderColor(Colors.Black).Height(2);
@@ -334,14 +343,14 @@ namespace WebApp.Services.Pdf
                             });
                             col.Item().PaddingTop(8).Row(r =>
                             {
-                                r.RelativeColumn().Column(left =>
+                                r.RelativeItem().Column(left =>
                                 {
                                     left.Item().PaddingTop(4).Text("Bank Details").Bold().FontSize(9);
                                     left.Item().Text(model.BankName + ", " + model.BranchName).FontSize(9);
                                     left.Item().Text("A/C No.: " + model.AccountNo).FontSize(9);
                                     left.Item().Text("IFSC Code: " + model.Ifsc).FontSize(9);
                                 });
-                                r.ConstantColumn(220).Column(right =>
+                                r.ConstantItem(220).Column(right =>
                                 {
                                     right.Item().Column(stampCol =>
                                     {
@@ -355,7 +364,7 @@ namespace WebApp.Services.Pdf
                             });
                             col.Item().PaddingTop(8).Row(r =>
                             {
-                                r.RelativeColumn().Column(left =>
+                                r.RelativeItem().Column(left =>
                                 {
                                     if (template == PdfTemplateType.InvoiceInState)
                                     {
@@ -368,17 +377,7 @@ namespace WebApp.Services.Pdf
                             col.Item().PaddingTop(8).Column(terms =>
                             {
                                 terms.Item().Text("Terms and conditions").Bold().FontSize(9);
-                                terms.Item().Text("1. Once product is dispatched it's owner responsibility during transit.").FontSize(8);
-                                terms.Item().Text("2. Order estimate cannot be cancelled after receiving payment in advance.").FontSize(8);
-                                terms.Item().Text("3. Order can be modified but subjected to availability.").FontSize(8);
-                                terms.Item().Text("4. Once packing of goods is done, it cannot be altered.").FontSize(8);
-                                terms.Item().Text("5. Any objections on dispatch will be allowed within 24 hours after delivery.").FontSize(8);
-                                terms.Item().Text("6. Rates of items will be variable according to current market price.").FontSize(8);
-                                terms.Item().Text("7. Delivery of items will be done as per subject of availability. Schedule delivery date as early as possible.").FontSize(8);
-                                terms.Item().Text("8. Goods once sold cannot be taken back.").FontSize(8);
-                                terms.Item().Text("9. If any discrepancy, it is subject to Rayachoti jurisdiction.").FontSize(8);
-                                terms.Item().Text("10. Dispatch of goods will not be entertained one week before Diwali.").FontSize(8);
-                                terms.Item().Text("11. Dispatch of goods will be done as per schedule date without any delay.").FontSize(8);
+                                terms.Item().Text(PdfServiceShared.TermsAndConditions).FontSize(8);
                             });
                         }
                     });
@@ -387,8 +386,8 @@ namespace WebApp.Services.Pdf
                     {
                         f.Row(r =>
                         {
-                            r.RelativeColumn().AlignLeft().Text("Bill No : " + model.InvoiceNo).FontSize(9);
-                            r.RelativeColumn().AlignRight().Text(x =>
+                            r.RelativeItem().AlignLeft().Text("Bill No : " + model.InvoiceNo).FontSize(9);
+                            r.RelativeItem().AlignRight().Text(x =>
                             {
                                 x.Span("Page ").FontSize(9);
                                 x.CurrentPageNumber();

@@ -25,12 +25,6 @@ namespace WebApp.Controllers
             try
             {
                 LoadMenusFromSession();
-                // Provide godowns to view for filter dropdown
-                ViewBag.Godowns = _context.FwMasterGodowns
-                    .AsNoTracking()
-                    .Where(g => g.IsActive == true)
-                    .OrderBy(g => g.GodownDescription)
-                    .ToList();
                 return View();
             }
             catch (Exception ex)
@@ -42,7 +36,6 @@ namespace WebApp.Controllers
                     null,
                     ex);
                 ViewBag.Error = "Error loading stock view";
-                ViewBag.Godowns = new List<FwMasterGodown>();
                 return View();
             }
         }

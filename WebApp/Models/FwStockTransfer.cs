@@ -16,6 +16,6 @@ public partial class FwStockTransfer
 
     public virtual FwMasterGodown FromGodownNavigation { get; set; } = null!;
 
-    public virtual FwMasterGodown ToGodownNavigation { get; set; }
+    public virtual FwMasterGodown ToGodownNavigation { get; set; } = null!;
     public virtual ICollection<FwStockTransferItem> Items { get; set; } = new List<FwStockTransferItem>();
 }

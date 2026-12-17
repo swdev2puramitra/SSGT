@@ -118,13 +118,12 @@ namespace WebApp.Controllers
                     });
                     _context.FwInvoiceItems.Remove(item);
                 }
-                static decimal Tax(FwInvoiceItem x, decimal rate, decimal discount) => Math.Round(x.TotalCost * (1m - discount / 100m) * rate / 100m, 2, MidpointRounding.AwayFromZero);
+                static decimal Tax(FwInvoiceItem x, decimal rate) => Math.Round(x.TotalCost * rate / 100m, 2, MidpointRounding.AwayFromZero);
                 var remaining = source.FwInvoiceItems.Except(selected).ToList();
-                var discountPercent = Math.Clamp(source.DiscountPercentage ?? source.DiscountPerItem ?? 0m, 0m, 100m);
-                var splitBase = Math.Round(selected.Sum(x => x.TotalCost) * (1m - discountPercent / 100m), 2);
-                var remainingBase = Math.Round(remaining.Sum(x => x.TotalCost) * (1m - discountPercent / 100m), 2);
-                var splitTax = selected.Sum(x => Tax(x, splitInState ? 9m : 0m, discountPercent) + Tax(x, splitInState ? 9m : 0m, discountPercent) + Tax(x, splitInState ? 0m : 18m, discountPercent));
-                var remainingTax = remaining.Sum(x => Tax(x, splitInState ? 9m : 0m, discountPercent) + Tax(x, splitInState ? 9m : 0m, discountPercent) + Tax(x, splitInState ? 0m : 18m, discountPercent));
+                var splitBase = Math.Round(selected.Sum(x => x.TotalCost), 2);
+                var remainingBase = Math.Round(remaining.Sum(x => x.TotalCost), 2);
+                var splitTax = selected.Sum(x => Tax(x, splitInState ? 9m : 0m) + Tax(x, splitInState ? 9m : 0m) + Tax(x, splitInState ? 0m : 18m));
+                var remainingTax = remaining.Sum(x => Tax(x, splitInState ? 9m : 0m) + Tax(x, splitInState ? 9m : 0m) + Tax(x, splitInState ? 0m : 18m));
                 split.BillAmount = splitBase; split.TotalBillAmount = splitBase + splitTax;
                 source.BillAmount = remainingBase; source.TotalBillAmount = remainingBase + remainingTax;
 
@@ -207,7 +206,7 @@ namespace WebApp.Controllers
                     // include amount paid (advance) and balance for PDF
                     model.AmountPaid = inv.AmountPaid ?? 0m;
                     model.BalanceAmount = inv.BalanceAmount ?? Math.Round((inv.TotalBillAmount ?? inv.BillAmount) - (inv.AmountPaid ?? 0m), 2, MidpointRounding.AwayFromZero);
-                    model.InvoiceNo = inv.InvoiceNo;
+                    model.InvoiceNo = inv.InvoiceNo ?? string.Empty;
                     model.VehicleNo = inv.VehicleNo ?? string.Empty;
                     model.OwnerName = inv.OwnerName ?? string.Empty;
                     model.EWayBillNo = inv.WayBill ?? string.Empty;
@@ -234,7 +233,7 @@ namespace WebApp.Controllers
                         .Select(mi => new { mi.ItemId, mi.Hsnid })
                         .ToList();
 
-                    var itemHsnIds = itemsData.Select(i => i.Hsnid).Where(x => x.HasValue).Select(x => (long)x.Value).Distinct().ToList();
+                    var itemHsnIds = itemsData.Select(i => i.Hsnid).Where(x => x.HasValue).Select(x => (long)x.GetValueOrDefault()).Distinct().ToList();
                     var hsnMap = itemHsnIds.Any()
                         ? _context.FwMasterHsns.AsNoTracking().Where(h => itemHsnIds.Contains(h.Hsnid)).ToDictionary(h => h.Hsnid, h => h.Hsncode)
                         : new System.Collections.Generic.Dictionary<long, string>();
@@ -250,12 +249,12 @@ namespace WebApp.Controllers
                     var convMap = conversionRows.GroupBy(c => c.ItemId)
                         .ToDictionary(g => g.Key, g => g.ToDictionary(x => x.ItemTypeId, x => x.QtyPerType));
 
-                    // Prefer per-item DiscountPerItem if present: treat it as percentage per displayed type-unit (percent)
-                    var invDiscountPercent = inv.DiscountPercentage ?? inv.DiscountPerItem ?? 0m;
-                    if (invDiscountPercent < 0m) invDiscountPercent = 0m;
-                    if (invDiscountPercent > 100m) invDiscountPercent = 100m;
+                    // Use invoice-level DiscountPercentage only (DiscountPerItem is not used)
+                    var invDiscountPercent = Math.Clamp(inv.DiscountPercentage ?? 0m, 0m, 100m);
 
                     var taxGroup = new List<WebApp.Models.Pdf.PdfTaxSummary>();
+                    decimal preDiscountSum = 0m;
+                    decimal discountableSum = 0m;
                     foreach (var it in (inv.FwInvoiceItems ?? new List<WebApp.Models.FwInvoiceItem>()).OrderBy(item => item.SlNo))
                     {
                         var hsn = itemToHsn != null && itemToHsn.ContainsKey(it.ItemId) ? itemToHsn[it.ItemId] : string.Empty;
@@ -276,19 +275,18 @@ namespace WebApp.Controllers
                         // display quantity shown to user = base units / qtyPerType
                         var displayQty = (decimal)baseQty / (decimal)qtyPerType;
 
-                        // determine unit rate per base unit: prefer ChangedPrice when price was modified, else OriginalCost if present, then ItemCost
-                        var unitRatePerBase = (it.ChangedPrice.HasValue && (it.IsPriceModified ?? false))
+                        // determine unit rate per base unit: prefer positive ChangedPrice when price was modified, else ItemCost (fallback OriginalCost if positive)
+                        var isLinePriceModified = it.IsPriceModified ?? false;
+                        var unitRatePerBase = (isLinePriceModified && it.ChangedPrice is > 0m)
                             ? it.ChangedPrice.Value
-                            : (it.OriginalCost.HasValue ? it.OriginalCost.Value : it.ItemCost);
+                            : (it.ItemCost > 0m ? it.ItemCost : (it.OriginalCost ?? 0m));
 
-                        // compute rate per displayed type-unit
+                        // compute rate per displayed type-unit; DiscountPercentage is applied to taxable amount, not individual lines
                         var ratePerType = unitRatePerBase * qtyPerType;
-
-                        // Apply the invoice-level DiscountPercentage to the displayed rate.
-                        var discountedRatePerType = ratePerType * (1 - (invDiscountPercent / 100m));
-                        if (discountedRatePerType < 0m) discountedRatePerType = 0m;
-
-                        var taxable = Math.Round(displayQty * discountedRatePerType, 2);
+                        var taxable = Math.Round(displayQty * ratePerType, 2, MidpointRounding.AwayFromZero);
+                        preDiscountSum += taxable;
+                        if (!isLinePriceModified)
+                            discountableSum += taxable;
 
                         // Interpret stored tax fields (Cgst/Sgst/Igst) as percentages when they look like rates (0-100).
                         // Prefer percent-based storage: if value is between 0 and 100 treat as percent, else treat as absolute amount.
@@ -385,7 +383,7 @@ namespace WebApp.Controllers
                                 ? $"{it.Quantity} {it.ItemType?.TypeName ?? "Unit"}'s"
                                 : string.Empty,
                             Rate = Math.Round(unitRatePerBase, 2),
-                            Discount = invDiscountPercent,
+                            Discount = 0m,
                             Taxable = taxable,
                             // Show the applicable GST rate for the invoice's state:
                             // CGST + SGST in-state, or IGST out-of-state.
@@ -424,12 +422,32 @@ namespace WebApp.Controllers
                         }
                     }
 
-                    // assign grouped tax summaries to model
-                    model.TaxSummaries = taxGroup.OrderBy(t => t.CgstPercent).ThenBy(t => t.SgstPercent).ToList();
+                    // Apply invoice-level DiscountPercentage to taxable amount and recalculate GST totals
+                    var pdfDiscountAmount = Math.Round(discountableSum * (invDiscountPercent / 100m), 2, MidpointRounding.AwayFromZero);
+                    var pdfTaxableAmount = Math.Round(Math.Max(0m, preDiscountSum - pdfDiscountAmount), 2, MidpointRounding.AwayFromZero);
+                    var pdfCgstTotal = model.IsInState ? Math.Round(pdfTaxableAmount * 0.09m, 2, MidpointRounding.AwayFromZero) : 0m;
+                    var pdfSgstTotal = model.IsInState ? Math.Round(pdfTaxableAmount * 0.09m, 2, MidpointRounding.AwayFromZero) : 0m;
+                    var pdfIgstTotal = model.IsInState ? 0m : Math.Round(pdfTaxableAmount * 0.18m, 2, MidpointRounding.AwayFromZero);
 
-                    // Recompute canonical totals from item lines to avoid relying on possibly stale DB totals
-                    // TotalAmount represents taxable value (sum of per-line taxable) for rendering
-                    model.TotalAmount = Math.Round(model.Items.Sum(x => x.Taxable), 2);
+                    model.TaxSummaries = new List<WebApp.Models.Pdf.PdfTaxSummary>
+                    {
+                        new WebApp.Models.Pdf.PdfTaxSummary
+                        {
+                            Taxable = pdfTaxableAmount,
+                            CgstPercent = model.IsInState ? 9m : 0m,
+                            CgstAmount = pdfCgstTotal,
+                            SgstPercent = model.IsInState ? 9m : 0m,
+                            SgstAmount = pdfSgstTotal,
+                            IgstPercent = model.IsInState ? 0m : 18m,
+                            IgstAmount = pdfIgstTotal
+                        }
+                    };
+
+                    model.DiscountPercentage = invDiscountPercent;
+                    model.DiscountAmount = pdfDiscountAmount;
+                    model.TotalAmount = pdfTaxableAmount;
+                    model.InvoiceTotal = Math.Round(pdfTaxableAmount + pdfCgstTotal + pdfSgstTotal + pdfIgstTotal, 2, MidpointRounding.AwayFromZero);
+                    model.BalanceAmount = Math.Round(Math.Max(0m, model.InvoiceTotal.Value - model.AmountPaid), 2, MidpointRounding.AwayFromZero);
 
                     // populate shop and customer GST/phone/branch
                     var shop = _context.FwShopDetails.AsNoTracking().FirstOrDefault();
@@ -472,7 +490,7 @@ namespace WebApp.Controllers
                             {
                                 model.CustomerName = cust.Name ?? model.CustomerName;
                                 model.CustomerAddress = cust.CustAddress ?? model.CustomerAddress;
-                                model.CustomerMobile = cust.MobileNo?.ToString();
+                                model.CustomerMobile = cust.MobileNo?.ToString() ?? string.Empty;
                             }
                         }
                     }
@@ -485,7 +503,7 @@ namespace WebApp.Controllers
                         .Select(mi => new { mi.ItemId, mi.Hsnid })
                         .ToList();
 
-                    var billItemHsnIds = billItemsData.Select(i => i.Hsnid).Where(x => x.HasValue).Select(x => (long)x.Value).Distinct().ToList();
+                    var billItemHsnIds = billItemsData.Select(i => i.Hsnid).Where(x => x.HasValue).Select(x => (long)x.GetValueOrDefault()).Distinct().ToList();
                     var billHsnMap = billItemHsnIds.Any()
                         ? _context.FwMasterHsns.AsNoTracking().Where(h => billItemHsnIds.Contains(h.Hsnid)).ToDictionary(h => h.Hsnid, h => h.Hsncode)
                         : new System.Collections.Generic.Dictionary<long, string>();
@@ -530,7 +548,7 @@ namespace WebApp.Controllers
                         {
                             SlNo = it.SlNo ?? 0,
                             CompanyName = compNameBill,
-                            ItemName = itemNameRestBill,
+                            ItemName = itemNameRestBill ?? string.Empty,
                             TypeName = it.ItemType?.TypeName ?? string.Empty,
                             Qty = normalizedQty,
                             NormalizedQuantity = normalizedQty,
@@ -616,7 +634,7 @@ namespace WebApp.Controllers
                         name = cust.Name,
                         customerType = cust.CustomerType,
                         custAddress = cust.CustAddress,
-                        custGstin = (cust.GetType().GetProperty("CustGstin") != null) ? (string?)cust.GetType().GetProperty("CustGstin").GetValue(cust) : null,
+                        custGstin = cust.GetType().GetProperty("CustGstin")?.GetValue(cust) as string,
                         mobileNo = cust.MobileNo,
                         mobile2 = cust.Mobile2
                     }
@@ -637,46 +655,6 @@ namespace WebApp.Controllers
 
         // POST: /Billing/CreateCustomer
         public class CustomerCreateDto { public string? Name { get; set; } public long MobileNo { get; set; } public byte CustomerType { get; set; } public string? CustAddress { get; set; } }
-
-        // GET: /Billing/GetItemTypes?itemId=123
-        [HttpGet]
-        public async Task<IActionResult> GetItemTypes(int itemId)
-        {
-            try
-            {
-                if (itemId <= 0)
-                    return Json(new { success = true, data = new List<ItemTypeDto>() });
-
-                var param = new SqlParameter("@ItemId", System.Data.SqlDbType.Int) { Value = itemId };
-
-                // Use EF LINQ to query conversions and item types
-                var list = await (from c in _context.FwMasterItemsConversions
-                                  join i in _context.FwMasterItemTypes on c.ItemTypeId equals i.Id
-                                  where c.ItemId == itemId && c.IsActive == true && i.IsActive == true
-                                  select new ItemTypeDto
-                                  {
-                                      ItemTypeId = c.ItemTypeId,
-                                      TypeName = i.TypeName,
-                                      QtyPerType = c.QtyPerType ?? 0,
-                                      IsActive = c.IsActive == true ? "Yes" : "No"
-                                  })
-                           .AsNoTracking()
-                           .ToListAsync();
-
-                return Json(new { success = true, data = list });
-            }
-            catch (Exception ex)
-            {
-                var userId = User?.FindFirst("UserId")?.Value ?? User?.Identity?.Name ?? "Unknown";
-                await _errorLogService.LogErrorAsync(
-                    userId,
-                    "BillingController.GetItemTypes",
-                    $"ItemId={itemId}",
-                    ex);
-                System.Diagnostics.Debug.WriteLine($"Error fetching item types: {ex.Message}");
-                return Json(new { success = false, message = "Error fetching item types" });
-            }
-        }
 
         // GET: /Billing/GetItemTypePrice?itemId=123&itemTypeId=4&customerType=1
         [HttpGet]
@@ -801,7 +779,7 @@ namespace WebApp.Controllers
                         if (rows != null && rows.Count > 0)
                         {
                             // Prefer the row that matches the stored ItemTypeId so QtyPerType is correct for conversion
-                            ItemLowestPriceDto first = null;
+                            ItemLowestPriceDto? first = null;
                             if (it.ItemTypeId > 0)
                             {
                                 first = rows.FirstOrDefault(r => r.ItemTypeId == it.ItemTypeId);
@@ -824,7 +802,7 @@ namespace WebApp.Controllers
 
                         var key = it.ItemId.ToString();
                         if (!itemTypesMap.ContainsKey(key))
-                            itemTypesMap[key] = types.Select(t => (object)new { itemTypeId = t.itemTypeId, typeName = t.typeName }).ToList();
+                            itemTypesMap[key] = types.Select(t => (object)new { itemTypeId = t.itemTypeId, typeName = t.typeName, qtyPerType = t.qtyPerType }).ToList();
 
                         itemsDto.Add(new
                         {
@@ -891,6 +869,13 @@ namespace WebApp.Controllers
                                              (!invoiceId.HasValue && string.IsNullOrWhiteSpace(invoiceNo) && i.BillId == billId.Value));
                     if (invoice != null)
                     {
+                        var latestInvoiceId = _context.FwInvoices.AsNoTracking()
+                            .Where(row => row.BillId == invoice.BillId && row.IsEstimateInvoice == "I")
+                            .OrderByDescending(row => row.CreatedDate).ThenByDescending(row => row.InvoiceId)
+                            .Select(row => (long?)row.InvoiceId).FirstOrDefault();
+                        var hasSplitHistory = _context.FwInvoiceSplitHistories.AsNoTracking()
+                            .Any(row => row.SourceInvoiceId == invoice.InvoiceId || row.SplitInvoiceId == invoice.InvoiceId);
+                        var canDeleteDocument = invoice.IsEstimateInvoice == "I" && invoice.InvoiceId == latestInvoiceId && !hasSplitHistory;
                         var header = new
                         {
                             billId = invoice.BillId,
@@ -918,7 +903,8 @@ namespace WebApp.Controllers
                             pos = invoice.Pos,
                             stateCode = invoice.StateCode,
                             pincode = invoice.Pincode,
-                            createdDate = invoice.CreatedDate
+                            createdDate = invoice.CreatedDate,
+                            canDeleteDocument
                         };
 
                         var itemsTemp = _context.FwInvoiceItems
@@ -957,7 +943,7 @@ namespace WebApp.Controllers
                             .Where(mi => invoiceItemIds.Contains(mi.ItemId))
                             .Select(mi => new { mi.ItemId, mi.Hsnid })
                             .ToList();
-                        var invHsnIds = invItemsData.Select(i => i.Hsnid).Where(x => x.HasValue).Select(x => (long)x.Value).Distinct().ToList();
+                        var invHsnIds = invItemsData.Select(i => i.Hsnid).Where(x => x.HasValue).Select(x => (long)x.GetValueOrDefault()).Distinct().ToList();
                         var invHsnMap = invHsnIds.Any()
                             ? _context.FwMasterHsns.AsNoTracking().Where(h => invHsnIds.Contains(h.Hsnid)).ToDictionary(h => h.Hsnid, h => h.Hsncode)
                             : new System.Collections.Generic.Dictionary<long, string>();
@@ -1024,7 +1010,8 @@ namespace WebApp.Controllers
                             createdDate = header.createdDate,
                             eWayBillNo = header.eWayBillNo ?? string.Empty,
                             vehicleNo = header.vehicleNo ?? string.Empty,
-                            ownerName = header.ownerName ?? string.Empty
+                            ownerName = header.ownerName ?? string.Empty,
+                            canDeleteDocument = header.canDeleteDocument
                         };
 
                         var payload = new { header = header2, items };
@@ -1035,6 +1022,8 @@ namespace WebApp.Controllers
                         var bill = _context.FwBills.AsNoTracking().FirstOrDefault(b => b.BillId == billId.Value);
                         if (bill != null)
                         {
+                            var canDeleteDocument = bill.IsEstimateInvoice == "E" &&
+                                !_context.FwInvoices.AsNoTracking().Any(row => row.BillId == bill.BillId && row.IsEstimateInvoice == "I");
                             var header = new
                             {
                                 billId = bill.BillId,
@@ -1058,7 +1047,8 @@ namespace WebApp.Controllers
                                 pos = (string?)null,
                                 stateCode = (string?)null,
                                 pincode = (string?)null,
-                                createdDate = bill.CreatedDate
+                                createdDate = bill.CreatedDate,
+                                canDeleteDocument
                             };
 
                             var itemsTemp = _context.FwBillsItems
@@ -1354,19 +1344,19 @@ namespace WebApp.Controllers
                     {
                         // FW_Bills (estimates)
                         bool isEdit = request.BillId.HasValue && request.BillId.Value > 0;
-                        FwBill billEntity;
+                        FwBill? billEntity;
                         // preservedPackedKeys tracks packed rows that should keep their IsPacked flag when re-adding items
                         var preservedPackedKeys = new System.Collections.Generic.HashSet<string>();
                         if (isEdit)
                         {
                             // If this bill has already been converted to an invoice, disallow editing the estimate
-                            var existingInvoiceForBill = _context.FwInvoices.AsNoTracking().FirstOrDefault(i => i.BillId == request.BillId.Value);
+                            var existingInvoiceForBill = _context.FwInvoices.AsNoTracking().FirstOrDefault(i => i.BillId == request.BillId.GetValueOrDefault());
                             if (existingInvoiceForBill != null)
                             {
                                 tx.Rollback();
                                 return Json(new { success = false, message = "Estimate has been converted to an invoice and cannot be modified." });
                             }
-                            billEntity = _context.FwBills.Include(b => b.FwBillsItems).FirstOrDefault(b => b.BillId == request.BillId.Value);
+                            billEntity = _context.FwBills.Include(b => b.FwBillsItems).FirstOrDefault(b => b.BillId == request.BillId.GetValueOrDefault());
                             if (billEntity == null)
                             {
                                 tx.Rollback();
@@ -1610,7 +1600,7 @@ namespace WebApp.Controllers
                             : _context.FwInvoices.AsNoTracking().FirstOrDefault(i => i.BillId == request.BillId.Value);
                         bool invoiceExisted = existingInvoiceForBill != null;
 
-                        FwInvoice invEntity = null;
+                        FwInvoice? invEntity = null;
                         if (invoiceExisted)
                         {
                             // Load the existing invoice for update
@@ -1624,7 +1614,7 @@ namespace WebApp.Controllers
                             var (_, seq) = GenerateDocumentNumber(_context, request.IsEstimate);
                             var generatedInvoiceNo = "E" + seq.ToString("D4");
                             int linkedBillId = request.BillId ?? 0;
-                            string billNoToUse = request.InvoiceNo;
+                            string billNoToUse = request.InvoiceNo ?? string.Empty;
                             int invoiceCustomerId = resolvedCustomerId;
                             byte invoiceCustomerType = (byte)request.CustomerType;
                             if (linkedBillId > 0)
@@ -1667,6 +1657,9 @@ namespace WebApp.Controllers
                             _context.FwInvoices.Add(invEntity);
                             _context.SaveChanges();
                         }
+
+                        if (invEntity is null)
+                            throw new InvalidOperationException("Invoice could not be loaded or created.");
 
                         // remove existing items for this invoice (if any) so we'll re-add
                         var existingItems = _context.FwInvoiceItems.Where(x => x.InvoiceId == invEntity.InvoiceId).ToList();
@@ -1718,15 +1711,15 @@ namespace WebApp.Controllers
                         invEntity.BalanceAmount = request.BalanceAmount ?? invEntity.BalanceAmount;
                         invEntity.CustGstin = request.CustomerGstin ?? invEntity.CustGstin;
 
-                        decimal invAmount = 0m;
-                        decimal invCgstAmount = 0m;
-                        decimal invSgstAmount = 0m;
-                        decimal invIgstAmount = 0m;
+                        decimal preDiscountSum = 0m;
+                        decimal discountableSum = 0m;
                         int sl = 1;
 
-                        // build conversion map for items present in request so qtyPerType can be resolved when not supplied
-                        var reqItemIds = (request.Items ?? new System.Collections.Generic.List<WebApp.Models.Dto.FireWorksBillingItemDto>())
-                            .Where(x => x != null && x.ItemId > 0).Select(x => x.ItemId).Distinct().ToList();
+                        // Build conversion map for items present in request so qtyPerType can be resolved when not supplied
+                        var validRequestItems = (request.Items ?? new System.Collections.Generic.List<WebApp.Models.Dto.FireWorksBillingItemDto>())
+                            .Where(x => x != null && x.ItemId > 0 && x.Quantity > 0)
+                            .ToList();
+                        var reqItemIds = validRequestItems.Select(x => x.ItemId).Distinct().ToList();
                         var conversionRows = _context.FwMasterItemsConversions.AsNoTracking()
                             .Where(c => reqItemIds.Contains(c.ItemId))
                             .Select(c => new { c.ItemId, c.ItemTypeId, c.QtyPerType })
@@ -1735,89 +1728,90 @@ namespace WebApp.Controllers
                         var convMap = conversionRows.GroupBy(c => c.ItemId)
                             .ToDictionary(g => g.Key, g => g.ToDictionary(x => x.ItemTypeId, x => x.QtyPerType));
 
-                        // invoice-level discount fallback: prefer request.DiscountPerItem (percent 0-100), else 0
-                        var headerDiscountPercent = request.DiscountPercentage.HasValue && request.DiscountPercentage.Value != 0m
-                            ? request.DiscountPercentage.Value
-                            : (request.DiscountPerItem ?? 0m);
-                        if (headerDiscountPercent < 0m) headerDiscountPercent = 0m;
-                        if (headerDiscountPercent > 100m) headerDiscountPercent = 100m;
+                        // Use invoice-level DiscountPercentage only (DiscountPerItem is not used)
+                        var headerDiscountPercent = Math.Clamp(request.DiscountPercentage ?? 0m, 0m, 100m);
 
-                        foreach (var it in request.Items ?? new System.Collections.Generic.List<WebApp.Models.Dto.FireWorksBillingItemDto>())
+                        var isInStateInvoice = request.IsInState != false;
+                        var newInvoiceItems = new List<FwInvoiceItem>();
+
+                        foreach (var it in validRequestItems)
                         {
-                            if (it == null || it.ItemId <= 0 || it.Quantity <= 0)
-                                continue;
+                            decimal suppliedItemCost = it.ItemCost is > 0m
+                                ? it.ItemCost.Value
+                                : (it.ItemPrice is > 0m
+                                    ? it.ItemPrice.Value
+                                    : (it.OriginalCost is > 0m ? it.OriginalCost.Value : 0m));
+                            if (suppliedItemCost <= 0m)
+                                throw new InvalidOperationException($"Item {it.ItemId} must have a positive unit price.");
 
-                            decimal originalCost = it.OriginalCost ?? (it.ItemPrice ?? 0m);
-                            bool isPriceModified = it.IsPriceModified ?? it.ChangedPrice.HasValue;
+                            decimal originalCost = it.OriginalCost is > 0m ? it.OriginalCost.Value : suppliedItemCost;
+                            bool isPriceModified = it.IsPriceModified ?? (it.ChangedPrice is > 0m);
                             decimal? changedPrice = isPriceModified
-                                ? (it.ChangedPrice ?? it.ItemPrice ?? originalCost)
+                                ? (it.ChangedPrice is > 0m ? it.ChangedPrice.Value : suppliedItemCost)
                                 : null;
-                            decimal unitRatePerBase = isPriceModified ? changedPrice.GetValueOrDefault() : originalCost;
+                            decimal unitRatePerBase = isPriceModified ? changedPrice!.Value : suppliedItemCost;
 
-                            // base units (stored) and qtyPerType (from payload or conversions)
+                            // Base units (stored) and qtyPerType (from payload or conversions)
                             var baseQty = it.Quantity;
                             int qtyPerType = 1;
                             if (it.QtyPerType.HasValue && it.QtyPerType.Value > 0)
-                                qtyPerType = it.QtyPerType.Value;
-                            else
                             {
-                                try
-                                {
-                                    if (convMap.ContainsKey(it.ItemId) && convMap[it.ItemId].ContainsKey(it.ItemTypeId ?? 0))
-                                        qtyPerType = convMap[it.ItemId][it.ItemTypeId ?? 0] ?? 1;
-                                }
-                                catch { qtyPerType = 1; }
+                                qtyPerType = it.QtyPerType.Value;
+                            }
+                            else if (convMap.TryGetValue(it.ItemId, out var typeMap) && typeMap.TryGetValue(it.ItemTypeId ?? 0, out var mappedQtyPerType))
+                            {
+                                qtyPerType = mappedQtyPerType ?? 1;
                             }
                             if (qtyPerType <= 0) qtyPerType = 1;
 
-                            var displayQty = (decimal)baseQty / (decimal)qtyPerType;
+                            var displayQty = (decimal)baseQty / qtyPerType;
 
-                            // compute rate per displayed type-unit and apply header discount as percentage
+                            // Compute line total without discount; DiscountPercentage applies to taxable amount below.
                             var ratePerType = unitRatePerBase * qtyPerType;
-                            var discountedRatePerType = ratePerType * (1 - (headerDiscountPercent / 100m));
-                            if (discountedRatePerType < 0m) discountedRatePerType = 0m;
+                            var lineTotal = Math.Round(displayQty * ratePerType, 2, MidpointRounding.AwayFromZero);
 
-                            var taxable = Math.Round(displayQty * discountedRatePerType, 2, MidpointRounding.AwayFromZero);
+                            // Fixed GST rates for invoices: 9% CGST + 9% SGST (in-state) or 18% IGST (out-of-state)
+                            var cgstPercent = isInStateInvoice ? 9m : 0m;
+                            var sgstPercent = isInStateInvoice ? 9m : 0m;
+                            var igstPercent = isInStateInvoice ? 0m : 18m;
 
-                            // Tax values in the request are rates. Calculate the amounts
-                            // from the authoritative taxable value so persisted totals
-                            // cannot be changed by a client supplied TotalCost.
-                            var cgstPercent = request.IsEstimate ? Math.Clamp(it.CgstPercent ?? 0m, 0m, 100m) : (request.IsInState != false ? 9m : 0m);
-                            var sgstPercent = request.IsEstimate ? Math.Clamp(it.SgstPercent ?? 0m, 0m, 100m) : (request.IsInState != false ? 9m : 0m);
-                            var igstPercent = request.IsEstimate ? Math.Clamp(it.IgstPercent ?? 0m, 0m, 100m) : (request.IsInState == false ? 18m : 0m);
-                            var cgstAmount = Math.Round(taxable * cgstPercent / 100m, 2, MidpointRounding.AwayFromZero);
-                            var sgstAmount = Math.Round(taxable * sgstPercent / 100m, 2, MidpointRounding.AwayFromZero);
-                            var igstAmount = Math.Round(taxable * igstPercent / 100m, 2, MidpointRounding.AwayFromZero);
-
-                            invAmount += taxable;
-                            invCgstAmount += cgstAmount;
-                            invSgstAmount += sgstAmount;
-                            invIgstAmount += igstAmount;
+                            preDiscountSum += lineTotal;
+                            if (!isPriceModified)
+                                discountableSum += lineTotal;
 
                             var invItem = new FwInvoiceItem
                             {
-                                Invoice = invEntity,
                                 InvoiceId = invEntity.InvoiceId,
                                 BillId = invEntity.BillId,
                                 ItemId = it.ItemId,
                                 ItemTypeId = it.ItemTypeId ?? 0,
                                 Quantity = it.Quantity,
+                                SellType = it.SellType ?? it.ItemTypeId ?? 0,
+                                SellQty = it.SellQty ?? it.Quantity,
                                 OriginalCost = originalCost,
                                 ChangedPrice = changedPrice,
                                 IsPriceModified = isPriceModified,
-                                // store item cost per base unit for historical/reference
                                 ItemCost = unitRatePerBase,
-                                // store GST PERCENT values (prefer client-sent per-line percents; fall back to defaults)
-                                Cgst = it.CgstPercent,
-                                Sgst = it.SgstPercent,
-                                Igst = it.IgstPercent,
-                                TotalCost = taxable,
+                                Cgst = cgstPercent > 0m ? cgstPercent : null,
+                                Sgst = sgstPercent > 0m ? sgstPercent : null,
+                                Igst = igstPercent > 0m ? igstPercent : null,
+                                TotalCost = lineTotal,
                                 SlNo = sl++
                             };
-                            _context.FwInvoiceItems.Add(invItem);
+                            newInvoiceItems.Add(invItem);
                         }
 
-                        invAmount = Math.Round(invAmount, 2, MidpointRounding.AwayFromZero);
+                        if (newInvoiceItems.Count == 0)
+                            throw new InvalidOperationException("At least one valid invoice item is required.");
+
+                        await _context.FwInvoiceItems.AddRangeAsync(newInvoiceItems);
+
+                        // Apply DiscountPercentage on taxable amount (excluding price-modified lines) and recalculate GST & totals
+                        var discountAmount = Math.Round(discountableSum * (headerDiscountPercent / 100m), 2, MidpointRounding.AwayFromZero);
+                        var invAmount = Math.Round(Math.Max(0m, preDiscountSum - discountAmount), 2, MidpointRounding.AwayFromZero);
+                        var invCgstAmount = isInStateInvoice ? Math.Round(invAmount * 0.09m, 2, MidpointRounding.AwayFromZero) : 0m;
+                        var invSgstAmount = isInStateInvoice ? Math.Round(invAmount * 0.09m, 2, MidpointRounding.AwayFromZero) : 0m;
+                        var invIgstAmount = isInStateInvoice ? 0m : Math.Round(invAmount * 0.18m, 2, MidpointRounding.AwayFromZero);
                         var taxAmount = Math.Round(invCgstAmount + invSgstAmount + invIgstAmount, 2, MidpointRounding.AwayFromZero);
                         var invoiceTotal = Math.Round(invAmount + taxAmount, 2, MidpointRounding.AwayFromZero);
                         invEntity.BillAmount = invAmount;
@@ -1826,8 +1820,20 @@ namespace WebApp.Controllers
                         invEntity.AmountPaid = Math.Round(Math.Min(amountPaid, invoiceTotal), 2, MidpointRounding.AwayFromZero);
                         invEntity.BalanceAmount = Math.Round(invoiceTotal - invEntity.AmountPaid.Value, 2, MidpointRounding.AwayFromZero);
 
-                        _context.SaveChanges();
-                        tx.Commit();
+                        await _context.SaveChangesAsync();
+
+                        // Verify persisted invoice header and line amounts before committing
+                        var persistedInvoice = await _context.FwInvoices.AsNoTracking()
+                            .FirstOrDefaultAsync(x => x.InvoiceId == invEntity.InvoiceId);
+                        var persistedInvItems = await _context.FwInvoiceItems.AsNoTracking()
+                            .Where(x => x.InvoiceId == invEntity.InvoiceId)
+                            .ToListAsync();
+                        if (persistedInvoice == null || persistedInvItems.Count != newInvoiceItems.Count)
+                            throw new InvalidOperationException($"Persisted invoice verification failed for InvoiceId={invEntity.InvoiceId}.");
+                        if (persistedInvItems.Any(x => x.ItemCost <= 0m || (headerDiscountPercent < 100m && x.TotalCost <= 0m)))
+                            throw new InvalidOperationException($"Persisted invoice item has zero cost/total for InvoiceId={invEntity.InvoiceId}.");
+
+                        await tx.CommitAsync();
 
                         // Return InvoiceId and provide preview + redirect URLs so client can open PDF in a new tab and navigate to ViewBills
                         var chosenTemplate = request.IsInState.HasValue && !request.IsInState.Value ? "InvoiceOutOfState" : "InvoiceInState";
@@ -1878,13 +1884,13 @@ namespace WebApp.Controllers
                 {
                     try
                     {
-                        FwStockTransfer transfer;
+                        FwStockTransfer? transfer;
                         bool isEdit = request.TransferId.HasValue && request.TransferId.Value > 0;
                         if (isEdit)
                         {
                             transfer = _context.FwStockTransfers
                                 .Include(t => t.Items)
-                                .FirstOrDefault(t => t.TransferId == request.TransferId.Value);
+                                .FirstOrDefault(t => t.TransferId == request.TransferId.GetValueOrDefault());
                             if (transfer == null)
                             {
                                 tx.Rollback();
@@ -2147,80 +2153,6 @@ namespace WebApp.Controllers
             }
         }
 
-        // GET: /Billing/GetItems?q=search&customerType=1
-        [HttpGet]
-        public async Task<IActionResult> GetItems(string q, int? godownId, int? customerType)
-        {
-            try
-            {
-                if (string.IsNullOrWhiteSpace(q))
-                    return Json(new { success = true, data = new List<ItemSearchDto>() });
-
-                var sqlParams = new[] {
-                    new SqlParameter("@SearchString", System.Data.SqlDbType.VarChar, 100) { Value = (object)q ?? DBNull.Value },
-                    new SqlParameter("@CustomerType", System.Data.SqlDbType.Int) { Value = (object)(customerType ?? 1) },
-                    new SqlParameter("@Price", System.Data.SqlDbType.Int) {  Value = (object)0 }
-                };
-
-                var items = await _context.Set<ItemSearchDto>()
-                    .FromSqlRaw("EXEC USP_GET_ItemsBySearch @SearchString, @CustomerType, @Price", sqlParams)
-                    .AsNoTracking()
-                    .ToListAsync();
-
-                if (godownId.HasValue)
-                {
-                    // Filter items to those that have any stock rows for the requested godown
-                    var gid = godownId.Value;
-                    var itemIdsInGodown = await _context.FwStocks
-                        .Where(s => s.GodownId == gid && s.Quantity != 0)
-                        .Select(s => s.ItemId)
-                        .Distinct()
-                        .ToListAsync();
-
-                    items = items.Where(i => itemIdsInGodown.Contains(i.ItemId)).ToList();
-                }
-
-                var itemIds = items.Select(i => i.ItemId).Distinct().ToArray();
-                var stockRows = await _context.FwStocks
-                    .Where(stock => itemIds.Contains(stock.ItemId) &&
-                                    (!godownId.HasValue || stock.GodownId == godownId.Value))
-                    .GroupBy(stock => stock.ItemId)
-                    .Select(group => new { ItemId = group.Key, Quantity = group.Sum(stock => stock.Quantity) })
-                    .ToDictionaryAsync(row => row.ItemId, row => row.Quantity);
-
-                return Json(new
-                {
-                    success = true,
-                    data = items.Select(item => new
-                    {
-                        item.SlNo,
-                        item.ItemId,
-                        item.ItemCode,
-                        item.ItemName,
-                        item.ItemType,
-                        item.TypeName,
-                        item.ItemPrice,
-                        item.StockPosition,
-                        item.CGST,
-                        item.SGST,
-                        item.IGST,
-                        StockQuantity = stockRows.TryGetValue(item.ItemId, out var quantity) ? quantity : 0
-                    })
-                });
-            }
-            catch (Exception ex)
-            {
-                var userId = User?.FindFirst("UserId")?.Value ?? User?.Identity?.Name ?? "Unknown";
-                await _errorLogService.LogErrorAsync(
-                    userId,
-                    "BillingController.GetItems",
-                    $"SearchQuery={q}, GodownId={godownId}",
-                    ex);
-                System.Diagnostics.Debug.WriteLine($"Error fetching items: {ex.Message}");
-                return Json(new { success = false, message = "Error fetching items" });
-            }
-        }
-
         // GET: /Billing/GetItemStockDesc?itemId=123&quantity=456
         // NOTE: This method is inherited from BaseController to support stock description lookups
         // across multiple controllers (Billing, Stock, etc.)
@@ -2229,8 +2161,6 @@ namespace WebApp.Controllers
         public IActionResult ViewStockTransfers()
         {
             LoadMenusFromSession();
-            // Provide godowns to view for filter selects
-            ViewBag.Godowns = _context.FwMasterGodowns.AsNoTracking().ToList();
             return View();
         }
         [HttpGet]

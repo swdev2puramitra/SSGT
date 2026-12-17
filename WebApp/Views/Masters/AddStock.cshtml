@@ -19,14 +19,9 @@
         <div class="card-body">
             <div class="row g-3">
                 <div class="col-12 col-lg-4">
-                    <label for="godownId" class="form-label">Godown</label>
-                    <select id="godownId" class="form-control" required>
-                        <option value="">-- Select Godown --</option>
-                        @foreach (var godown in godowns)
-                        {
-                            <option value="@godown.Id">@godown.GodownDescription</option>
-                        }
-                    </select>
+                    <label for="godownSearch" class="form-label">Godown</label>
+                    <input id="godownId" type="hidden" />
+                    <input id="godownSearch" class="form-control" placeholder="Search godown" autocomplete="off" data-master-autocomplete data-target-id="godownId" data-autocomplete-url="@Url.Action("SuggestGodowns", "Masters")" data-min-length="0" required />
                 </div>
                 <div class="col-12 col-lg-8 align-self-end text-end">
                     <button id="addStockItemButton" type="button" class="btn btn-outline-primary">Add Item</button>
@@ -38,13 +33,8 @@
             <div class="row g-3 mt-1">
                 <div class="col-12 col-lg-4">
                     <label for="stockFrom" class="form-label">Stock From (Company)</label>
-                    <select id="stockFrom" class="form-control" required>
-                        <option value="">-- Select Company --</option>
-                        @foreach (var company in companies)
-                        {
-                            <option value="@company.CompanyName">@company.CompanyName</option>
-                        }
-                    </select>
+                    <input id="stockFromCompanyId" type="hidden" />
+                    <input id="stockFrom" class="form-control" placeholder="Search company" autocomplete="off" data-master-autocomplete data-target-id="stockFromCompanyId" data-autocomplete-url="@Url.Action("SuggestCompanies", "Masters")" data-min-length="0" required />
                 </div>
                 <div class="col-12 col-lg-4">
                     <label for="invoiceNo" class="form-label">Invoice No</label>
@@ -69,15 +59,17 @@
 </div>
 
 @section Scripts {
-    @Html.Partial("_TabulatorScripts")
+    <partial name="_TabulatorScripts" />
     <script>
         window.stockPageConfig = {
             suggestItemsUrl: '@Url.Action("SuggestItems", "Masters")',
-            itemTypesUrl: '@Url.Action("GetStockItemTypes", "Masters")',
+            itemTypesUrl: '@Url.Action("SuggestItemTypes", "Masters")',
             itemDescriptionUrl: '@Url.Action("GetItemStockDesc", "Billing")',
             saveUrl: '@Url.Action("SaveStock", "Masters")',
             receiptUrl: '@Url.Action("GetStockReceipt", "Masters")',
-            editStockId: new URLSearchParams(window.location.search).get('stockId') || ''
+            editStockId: new URLSearchParams(window.location.search).get('stockId') || '',
+            godowns: @Html.Raw(System.Text.Json.JsonSerializer.Serialize(godowns.Select(godown => new { id = godown.Id, name = godown.GodownDescription }))),
+            companies: @Html.Raw(System.Text.Json.JsonSerializer.Serialize(companies.Select(company => new { id = company.Id, name = company.CompanyName })))
         };
     </script>
     <script src="~/js/Masters/stock-receipt.js" asp-append-version="true"></script>

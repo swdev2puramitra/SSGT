@@ -1,0 +1,102 @@
+@model WebApp.Models.CompanyManagementViewModel
+@using System.Text.Json
+@{
+    ViewData["Title"] = "Company";
+    var canManage = ViewBag.CanManageCompanies is bool allowed && allowed;
+}
+
+<div class="container-fluid py-3 category-page company-page">
+    <div class="mb-3">
+        <h1 class="h3 mb-1">Company</h1>
+        <p class="text-muted mb-0">Manage company names and the semi-wholesale and retail margins used for item pricing.</p>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(Model.Message))
+    {
+        <div class="alert @(Model.IsSuccess ? "alert-success" : "alert-warning")" role="status">@Model.Message</div>
+    }
+
+    <div class="row g-4">
+        <div class="col-12 col-lg-5 col-xl-4">
+            <section class="card shadow-sm">
+                <div class="card-header category-card-header">
+                    <h2 class="h5 mb-0">@(Model.EditId.HasValue ? "Edit Company" : "Add Company")</h2>
+                </div>
+                <div class="card-body">
+                    @if (!canManage)
+                    {
+                        <div class="alert alert-info mb-0">You can view companies. An administrator is required to add or edit them.</div>
+                    }
+                    else
+                    {
+                        <form asp-controller="Masters" asp-action="SaveCompany" method="post">
+                            @Html.AntiForgeryToken()
+                            <input asp-for="EditId" type="hidden" />
+                            <input asp-for="Search" type="hidden" />
+                            <div class="mb-3">
+                                <label asp-for="CompanyName" class="form-label"></label>
+                                <input asp-for="CompanyName" class="form-control" maxlength="50" autocomplete="off" />
+                                <span asp-validation-for="CompanyName" class="text-danger"></span>
+                            </div>
+                            <div class="mb-3">
+                                <label asp-for="SemiWholeSale" class="form-label"></label>
+                                <div class="input-group"><input asp-for="SemiWholeSale" class="form-control" type="number" min="0.01" max="100" step="0.01" /><span class="input-group-text">%</span></div>
+                                <span asp-validation-for="SemiWholeSale" class="text-danger"></span>
+                            </div>
+                            <div class="mb-3">
+                                <label asp-for="Retail" class="form-label"></label>
+                                <div class="input-group"><input asp-for="Retail" class="form-control" type="number" min="0.01" max="100" step="0.01" /><span class="input-group-text">%</span></div>
+                                <span asp-validation-for="Retail" class="text-danger"></span>
+                            </div>
+                            <fieldset class="mb-4">
+                                <legend class="form-label fs-6">Status</legend>
+                                <div class="form-check form-check-inline">
+                                    <input asp-for="IsActive" class="form-check-input" type="radio" value="true" id="companyActive" />
+                                    <label class="form-check-label" for="companyActive">Active</label>
+                                </div>
+                                <div class="form-check form-check-inline">
+                                    <input asp-for="IsActive" class="form-check-input" type="radio" value="false" id="companyInactive" />
+                                    <label class="form-check-label" for="companyInactive">Inactive</label>
+                                </div>
+                            </fieldset>
+                            <div class="d-flex flex-wrap gap-2">
+                                <button class="btn btn-primary" type="submit">@(Model.EditId.HasValue ? "Save Changes" : "Save Company")</button>
+                                <a class="btn btn-outline-secondary" asp-controller="Masters" asp-action="Company" asp-route-search="@Model.Search">Clear</a>
+                            </div>
+                        </form>
+                    }
+                </div>
+            </section>
+        </div>
+
+        <div class="col-12 col-lg-7 col-xl-8">
+            <section class="card shadow-sm">
+                <div class="card-header category-card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+                    <h2 class="h5 mb-0">Company List <span class="badge text-bg-secondary">@Model.Companies.Count</span></h2>
+                    <form id="companySearchForm" class="d-flex gap-2" role="search">
+                        <label class="visually-hidden" for="companySearch">Search companies</label>
+                        <input id="companySearch" name="search" value="@Model.Search" class="form-control" type="search" placeholder="Search company" />
+                        <button class="btn btn-outline-primary" type="submit">Search</button>
+                        <button id="clearCompanySearch" class="btn btn-outline-secondary" type="button">Clear</button>
+                    </form>
+                </div>
+                <div class="category-grid-wrap"><div id="companyGrid" aria-label="Companies"></div></div>
+            </section>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <partial name="_ValidationScriptsPartial" />
+    <partial name="_TabulatorScripts" />
+    <link rel="stylesheet" href="~/css/masters/category.css" asp-append-version="true" />
+    <script type="application/json" id="companyGridData">@Html.Raw(JsonSerializer.Serialize(Model.Companies, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase }))</script>
+    <script>
+        window.companyPageConfig = {
+            canManage: @canManage.ToString().ToLowerInvariant(),
+            editUrl: '@Url.Action("Company", "Masters")',
+            editedId: @(Model.EditId ?? 0)
+        };
+    </script>
+    <script src="~/js/Masters/company.js" asp-append-version="true"></script>
+}

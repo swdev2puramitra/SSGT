@@ -1,0 +1,61 @@
+@{
+    ViewData["Title"] = "Tax Amount Report";
+}
+
+<div class="container-fluid py-3 tax-amount-report-page"
+     data-url="@Url.Action("GetTaxAmountReport", "Reports")"
+     data-pdf-url="@Url.Action("PreviewTaxAmountReportPdf", "Reports")">
+    <div class="dashboard-header mb-3">
+        <h1 class="h3 mb-1">Tax Amount Report</h1>
+        <p class="text-muted mb-0">Preview tax summary by date range and print when required.</p>
+    </div>
+
+    <form id="taxAmountFilters" class="card p-3 mb-3" autocomplete="off">
+        <div class="row g-3 align-items-end">
+            <div class="col-12 col-sm-6 col-lg-2">
+                <label class="form-label" for="taxAmountFromDate">From Date</label>
+                <input id="taxAmountFromDate" type="date" class="form-control" required />
+            </div>
+            <div class="col-12 col-sm-6 col-lg-2">
+                <label class="form-label" for="taxAmountToDate">To Date</label>
+                <input id="taxAmountToDate" type="date" class="form-control" required />
+            </div>
+            <div class="col-12 col-lg-4 d-flex flex-wrap gap-2">
+                <button id="getTaxAmountReport" type="submit" class="btn btn-primary">Preview</button>
+                <button id="printTaxAmountReport" type="button" class="btn btn-success">Print</button>
+                <button id="clearTaxAmountReport" type="button" class="btn btn-outline-secondary">Clear</button>
+            </div>
+            <div class="col-12 col-lg-4">
+                <div class="row g-2 text-lg-end">
+                    <div class="col-6 col-sm-3 col-lg-3">
+                        <div class="text-muted small">Taxable</div>
+                        <div id="taxTotalTaxable" class="fw-semibold text-light">0.00</div>
+                    </div>
+                    <div class="col-6 col-sm-3 col-lg-3">
+                        <div class="text-muted small">CGST</div>
+                        <div id="taxTotalCgst" class="fw-semibold text-light">0.00</div>
+                    </div>
+                    <div class="col-6 col-sm-3 col-lg-3">
+                        <div class="text-muted small">SGST</div>
+                        <div id="taxTotalSgst" class="fw-semibold text-light">0.00</div>
+                    </div>
+                    <div class="col-6 col-sm-3 col-lg-3">
+                        <div class="text-muted small">IGST</div>
+                        <div id="taxTotalIgst" class="fw-semibold text-light">0.00</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div id="taxAmountMessage" class="alert d-none mt-3 mb-0" role="status"></div>
+    </form>
+
+    <div class="tabulator-wrapper">
+        <div id="taxAmountGrid" aria-label="Tax amount report preview"></div>
+    </div>
+</div>
+
+@section Scripts {
+    <partial name="_TabulatorScripts" />
+    <script src="~/js/Reports/tax-amount-report.js" asp-append-version="true"></script>
+}
+

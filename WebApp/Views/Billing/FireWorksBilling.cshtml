@@ -1,6 +1,5 @@
 @{
     ViewData["Title"] = "Billing";
-    var godowns = ViewBag.Godowns as List<WebApp.Models.FwMasterGodown> ?? new List<WebApp.Models.FwMasterGodown>();
 }
 
 <div class="container-fluid mt-0 mb-1">
@@ -49,8 +48,10 @@
                             <input id="itemName" type="hidden" />
                         </div>
                         <div class="col-md-2">
-                            <label>Item Type</label>
-                            <select id="itemType" class="form-control"><option value="0">-- Select Type --</option></select>
+                            <label for="itemTypeSearch">Item Type</label>
+                            <input id="itemType" type="hidden" value="0" />
+                            <input id="itemTypeItemId" type="hidden" value="" />
+                            <input id="itemTypeSearch" class="form-control" placeholder="Search item type" autocomplete="off" disabled data-master-autocomplete data-target-id="itemType" data-item-id-source="itemTypeItemId" data-autocomplete-url="@Url.Action("SuggestItemTypes", "Masters")" data-min-length="0" />
                         </div>
                         <div class="col-md-2">
                             <label>Quantity</label>
@@ -122,7 +123,7 @@
                                     <div class="col-md-3">
                                         <label>Discount Percentage</label>
                                         <input id="discountPercentage" type="number" step="0.01" min="0" max="100" class="form-control" placeholder="Discount percentage"
-                                               oninput="this.value=this.value.replace(/[^0-9.]/g,''); var parts=this.value.split('.'); if(parts.length>2) this.value=parts[0]+'.'+parts.slice(1).join(''); if(parts[1]) parts[1]=parts[1].slice(0,2); this.value=parts.join('.')" />
+                                               oninput="this.value=this.value.replace(/[^0-9.]/g,''); var parts=this.value.split('.'); if(parts.length>2) this.value=parts[0]+'.'+parts.slice(1).join(''); if(parts[1]) parts[1]=parts[1].slice(0,2); this.value=parts.join('.'); if(Number(this.value)>100) this.value='100';" />
                                     </div>
                                     <div class="col-md-3">
                                         <label>Taxable Amount</label>
@@ -210,6 +211,7 @@
                             </div>
 
                             <div class="text-right mt-2">
+                                <button id="deleteBillDocument" class="btn btn-outline-danger d-none" type="button">Delete Estimate / Invoice</button>
                                 <button id="generateInvoice" class="btn btn-success">Generate Estimate</button>
                                 <button id="clearForm" class="btn btn-danger">Clear</button>
                             </div>
@@ -219,6 +221,7 @@
 
                     <input type="hidden" id="billId" value="" />
                     <input type="hidden" id="invoiceId" value="" />
+                    <div id="billingDraftNotice" class="alert alert-warning d-none" role="status">Recovered an unsaved bill from this browser tab. Review it before saving.</div>
                 </div>
             </div>
         </div>
@@ -228,6 +231,8 @@
 @section Scripts {
     @await Html.PartialAsync("~/Views/Shared/_TabulatorScripts.cshtml")
 
+    @Html.AntiForgeryToken()
+    <script src="~/js/Billing/billing-draft-recovery.js" asp-append-version="true"></script>
     <script type="application/json" id="serverEditPayloadData">@Html.Raw(ViewBag.EditJson ?? "null")</script>
     <script>
         document.addEventListener('DOMContentLoaded', function() {
@@ -356,7 +361,44 @@
                     serverEditPayload = JSON.parse(payloadElem.textContent);
                 }
             } catch (e) { serverEditPayload = null; }
+            var billingQuery = new URLSearchParams(window.location.search);
+            var hasExistingBill = Number(billingQuery.get('billId') || 0) > 0 || Number(billingQuery.get('invoiceId') || 0) > 0;
+            if (window.BillingDraftRecovery) window.BillingDraftRecovery.init(tablePromise, !!serverEditPayload || hasExistingBill);
             var serverEditPayloadApplied = false;
+            var deleteDocumentButton = document.getElementById('deleteBillDocument');
+            if (deleteDocumentButton && serverEditPayload && serverEditPayload.header && serverEditPayload.header.canDeleteDocument) {
+                deleteDocumentButton.classList.remove('d-none');
+                deleteDocumentButton.textContent = serverEditPayload.header.isEstimate ? 'Delete Estimate' : 'Delete Latest Invoice';
+            }
+            if (deleteDocumentButton) {
+                deleteDocumentButton.addEventListener('click', function() {
+                    var currentBillId = parseInt(document.getElementById('billId').value || '0', 10);
+                    var currentInvoiceId = parseInt(document.getElementById('invoiceId').value || '0', 10) || null;
+                    if (currentBillId <= 0) return;
+                    var isInvoice = !!currentInvoiceId;
+                    var prompt = isInvoice
+                        ? 'Delete the latest invoice? A backup will be saved and this bill will become an estimate. Unsaved changes will be lost.'
+                        : 'Delete this estimate? A backup of the estimate and its items will be saved. Unsaved changes will be lost.';
+                    if (!window.confirm(prompt)) return;
+                    var token = document.querySelector('input[name="__RequestVerificationToken"]');
+                    deleteDocumentButton.disabled = true;
+                    fetch(@Html.Raw(System.Text.Json.JsonSerializer.Serialize(Url.Action("DeleteBillDocument", "Home"))), {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', 'RequestVerificationToken': token ? token.value : '' },
+                        body: JSON.stringify({ billId: currentBillId, invoiceId: isInvoice ? currentInvoiceId : null })
+                    }).then(function(response) { return response.json(); }).then(function(result) {
+                        if (result && result.success) {
+                            window.location.href = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Url.Action("ViewBills", "Home")));
+                        } else {
+                            alert(result && result.message ? result.message : 'Unable to delete the document.');
+                            deleteDocumentButton.disabled = false;
+                        }
+                    }).catch(function() {
+                        alert('Unable to delete the document.');
+                        deleteDocumentButton.disabled = false;
+                    });
+                });
+            }
 
             // Load customer types from server and populate select
             (function loadCustomerTypes() {
@@ -490,8 +532,8 @@
                                             packedQuantity: Number(it.packedQuantity || 0) || 0,
                                             isPacked: !!it.isPacked || Number(it.packedQuantity || 0) >= Number(it.quantity || 0),
                                             qtyPerType: it.qtyPerType || 1,
-                                            itemPrice: it.itemPrice || it.originalCost || 0,
-                                             itemCost: it.itemPrice || it.originalCost || 0,
+                                            itemPrice: (it.isPriceModified && it.changedPrice !== undefined && it.changedPrice !== null && Number(it.changedPrice) > 0) ? Number(it.changedPrice) : (it.itemPrice || it.originalCost || 0),
+                                            itemCost: (it.isPriceModified && it.changedPrice !== undefined && it.changedPrice !== null && Number(it.changedPrice) > 0) ? Number(it.changedPrice) : (it.itemPrice || it.originalCost || 0),
                                             displayPrice: (it.itemPrice && it.qtyPerType) ? (it.itemPrice * it.qtyPerType) : (it.totalCost || 0),
                                             totalCost: it.totalCost || 0,
                                             // always store percentages in the row object; do not persist absolute tax amounts
@@ -509,7 +551,7 @@
                                             sellType: it.sellType || null,
                                             sellQty: it.sellQty || null,
                                             hsnCode: it.hsnCode || null,
-                                            originalCost: it.originalCost || null,
+                                            originalCost: (it.originalCost !== undefined && it.originalCost !== null && Number(it.originalCost) > 0) ? Number(it.originalCost) : null,
                                             // preserve additional admin fields so they survive edit/save cycles
                                             isBilled: (typeof it.isBilled !== 'undefined') ? !!it.isBilled : false,
                                             billedPrice: (typeof it.billedPrice !== 'undefined') ? it.billedPrice : 0,
@@ -612,6 +654,7 @@
                 withTable(function(tbl) {
                     var rows = tbl.getRows();
                     var sum = 0;
+                    var discountableSum = 0;
                     var sumCgst = 0, sumSgst = 0, sumIgst = 0;
                     rows.forEach(function(rowComp) {
                         try {
@@ -623,6 +666,9 @@
                             // update row's totalCost field so tabulator shows it
                             try { rowComp.update({ totalCost: total.toFixed(2) }); } catch (e) { }
                             sum += total;
+                            if (!r.isPriceModified) {
+                                discountableSum += total;
+                            }
                             // accumulate taxes from row (stored per base-unit row as rates or amounts)
                             try {
                                 var rc = rowComp.getData() || {};
@@ -645,9 +691,9 @@
                     var isInvoice = document.getElementById('invoiceRadio').checked;
                     var discPerc = parseFloat(document.getElementById('discountPercentage').value || '0') || 0;
                     if (isInvoice && discPerc > 0) {
-                        // cap discount at 100
+                        // cap discount at 100; skip discount on price-modified lines
                         var effectivePerc = Math.min(100, discPerc);
-                        var taxable = Math.max(0, sum - (sum * effectivePerc / 100));
+                        var taxable = Math.max(0, sum - (discountableSum * effectivePerc / 100));
                         document.getElementById('taxableAmount').value = taxable.toFixed(2);
                     } else {
                         document.getElementById('taxableAmount').value = sum.toFixed(2);
@@ -822,7 +868,7 @@
                 try { document.getElementById('itemQty').value = ''; } catch (e) { }
                 try { document.getElementById('itemCost').value = '0.00'; } catch (e) { }
                 try { document.getElementById('itemTotal').value = '0.00'; } catch (e) { }
-                try { $('#itemType').val('0'); } catch (e) { }
+                try { $('#itemType').val('0'); $('#itemTypeSearch').val('').prop('disabled', true); $('#itemTypeItemId').val(''); } catch (e) { }
                 try { $('#itemCode').data('itemId', 0); } catch (e) { }
             }
 
@@ -854,14 +900,44 @@
 
             // Item autocomplete on the combined item code/name field (respect customer type)
             var getCustomerByMobileUrl = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Url.Action("GetCustomerByMobile", "Billing")));
-            var getItemsUrl = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Url.Action("GetItems", "Billing")));
-            var getItemTypesUrl = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Url.Action("GetItemTypes", "Billing")));
+            var getItemsUrl = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Url.Action("SuggestItems", "Masters")));
+            var getItemTypesUrl = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Url.Action("SuggestItemTypes", "Masters")));
             var getItemTypePriceUrl = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Url.Action("GetItemTypePrice", "Billing")));
             var getItemStockDescUrl = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Url.Action("GetItemStockDesc", "Billing")));
             // base URL for server-side PDF preview endpoint; use as fallback when server previewUrl is not provided
             var previewPdfBaseUrl = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Url.Action("PreviewPdf", "Billing", null, Context.Request.Scheme, Context.Request.Host.Value)));
             // URL to View Bills for redirect after invoice preview
             var viewBillsUrl = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Url.Action("ViewBills", "Home")));
+
+            function loadBillingItemTypes(itemId, preferredTypeId) {
+                var typeInput = document.getElementById('itemTypeSearch');
+                var typeIdInput = document.getElementById('itemType');
+                document.getElementById('itemTypeItemId').value = itemId || '';
+                typeInput.value = '';
+                typeIdInput.value = '0';
+                typeInput.disabled = !itemId;
+                fetch(getItemTypesUrl + '?itemId=' + encodeURIComponent(itemId) + '&term=')
+                    .then(function(response) { return response.json(); })
+                    .then(function(result) {
+                        var types = result && result.success ? (result.data || []) : [];
+                        var selected = types.find(function(type) { return Number(type.id || type.Id) === Number(preferredTypeId); }) || types[0];
+                        if (!selected) return;
+                        var typeName = selected.typeName || selected.TypeName || selected.value || selected.Value || selected.label || selected.Label || '';
+                        var qtyPerType = Number(selected.qtyPerType ?? selected.QtyPerType ?? 0);
+                        typeInput.value = typeName + (qtyPerType > 0 ? ' (' + qtyPerType.toLocaleString() + ')' : '');
+                        typeIdInput.value = selected.id || selected.Id;
+                        typeIdInput.dispatchEvent(new Event('change', { bubbles: true }));
+                    }).catch(function() { });
+            }
+
+            document.getElementById('itemTypeSearch').addEventListener('master-autocomplete-selected', function(event) {
+                var selected = event.detail || {};
+                var typeName = selected.typeName || selected.TypeName || selected.value || selected.Value || '';
+                var qtyPerType = Number(selected.qtyPerType ?? selected.QtyPerType ?? 0);
+                if (typeName) {
+                    document.getElementById('itemTypeSearch').value = typeName + (qtyPerType > 0 ? ' (' + qtyPerType.toLocaleString() + ')' : '');
+                }
+            });
 
             function refreshItemDetail(row) {
                 if (!row || !getItemStockDescUrl) return;
@@ -896,7 +972,9 @@
                         }
                         return;
                     }
-                    var url = getItemsUrl + '?q=' + encodeURIComponent(request.term) + '&customerType=' + encodeURIComponent(cust);
+                    var currentBillId = parseInt(document.getElementById('billId').value || '0');
+                    var url = getItemsUrl + '?term=' + encodeURIComponent(request.term) + '&customerType=' + encodeURIComponent(cust) + '&reservePackedStock=true';
+                    if (currentBillId > 0) url += '&billId=' + encodeURIComponent(currentBillId);
                     fetch(url).then(function(r) { return r.json(); }).then(function(data) {
                         if (!data || !data.success) return response([]);
                         var items = (data.data || []).map(function(i) {
@@ -907,8 +985,12 @@
                                 : (i.itemPrice !== undefined) ? i.itemPrice
                                     : 0;
                             var priceText = (price !== null && price !== undefined && !isNaN(Number(price))) ? (' \u20B9' + Number(price).toFixed(2)) : '';
-                            var stockQuantity = i.StockQuantity !== undefined ? i.StockQuantity : (i.stockQuantity !== undefined ? i.stockQuantity : 0);
-                            return { label: (code || '') + (name ? ' - ' + name : '') + (priceText ? ' · ' + priceText : ''), value: code || name, item: i, stockQuantity: stockQuantity };
+                            var conversionTypeSummary = i.conversionTypeSummary || i.ConversionTypeSummary || '';
+                            var physicalStock = Number(i.PhysicalStockQuantity ?? i.physicalStockQuantity ?? i.StockQuantity ?? i.stockQuantity ?? 0);
+                            var reservedStock = Number(i.ReservedQuantity ?? i.reservedQuantity ?? 0);
+                            var availableStock = Number(i.AvailableQuantity ?? i.availableQuantity ?? physicalStock);
+                            var stockText = 'On hand: ' + physicalStock.toLocaleString() + ' · Reserved: ' + reservedStock.toLocaleString() + ' · Available: ' + availableStock.toLocaleString();
+                            return { label: (code || '') + (name ? ' - ' + name : '') + (conversionTypeSummary ? ' · ' + conversionTypeSummary : '') + (priceText ? ' · ' + priceText : '') + ' · ' + stockText, value: code || name, item: i, stockQuantity: availableStock, availableQuantity: availableStock, physicalStockQuantity: physicalStock, reservedQuantity: reservedStock };
                         });
                         response(items);
                     }).catch(function() { response([]); });
@@ -925,7 +1007,9 @@
                     // store numeric id on element data
                     var itemIdVal = it.ItemId || it.itemId || 0;
                     $('#itemCode').data('itemId', itemIdVal);
-                    $('#itemCode').data('stockQuantity', Number(it.StockQuantity || it.stockQuantity || 0));
+                    $('#itemCode').data('stockQuantity', Number(it.PhysicalStockQuantity ?? it.physicalStockQuantity ?? it.StockQuantity ?? it.stockQuantity ?? 0));
+                    $('#itemCode').data('availableQuantity', Number(it.AvailableQuantity ?? it.availableQuantity ?? it.StockQuantity ?? it.stockQuantity ?? 0));
+                    $('#itemCode').data('reservedQuantity', Number(it.ReservedQuantity ?? it.reservedQuantity ?? 0));
                     // If server returned price/tax info in the item DTO, pre-store them on the #itemCode element for later use
                     try {
                         var dtoPrice = (it.ItemPrice !== undefined) ? it.ItemPrice : (it.itemPrice !== undefined ? it.itemPrice : 0);
@@ -938,17 +1022,9 @@
                         $('#itemCode').data('igst', Number(dtoIgst || 0));
                     } catch (e) { }
                     // populate item types and auto-select if DTO provides type
-                    fetch(getItemTypesUrl + '?itemId=' + encodeURIComponent(itemIdVal)).then(function(r) { return r.json(); }).then(function(resp) {
-                        var sel = $('#itemType'); sel.empty(); sel.append($('<option>').val(0).text('--Item Type--'));
-                        if (resp && resp.success && resp.data) {
-                            resp.data.forEach(function(t) { console.log('t',t); sel.append($('<option>').val(t.ItemTypeId || t.itemTypeId || 0).text((t.TypeName || t.typeName)+' ('+t.qtyPerType +' per ' +(t.TypeName || t.typeName) +')')); });
-                            // try to set selected item type from item DTO (if present)
-                            var selectedType = it.ItemTypeId || it.itemType || it.ItemType || it.itemTypeId || 0;
-                            if (selectedType) { sel.val(selectedType); sel.trigger('change'); }
-                            // focus quantity input after item selection so user can immediately enter quantity
-                            try { document.getElementById('itemQty').focus(); } catch (e) { }
-                        }
-                    }).catch(function() { /* ignore */ });
+                    var selectedType = it.ItemTypeId || it.itemType || it.ItemType || it.itemTypeId || 0;
+                    loadBillingItemTypes(itemIdVal, selectedType);
+                    try { document.getElementById('itemQty').focus(); } catch (e) { }
                     return false;
                 }
             });
@@ -963,6 +1039,10 @@
             $("#itemSearch").on('input', function() {
                 $('#itemCode').val('').data('itemId', 0);
                 $('#itemName').val('');
+                $('#itemType').val('0');
+                $('#itemTypeSearch').val('');
+                $('#itemTypeItemId').val('');
+                $('#itemTypeSearch').prop('disabled', true);
             });
 
             $("#itemSearch").on('change blur', function() {
@@ -977,7 +1057,9 @@
                     }
                     return;
                 }
-                var url = getItemsUrl + '?q=' + encodeURIComponent(v) + '&customerType=' + encodeURIComponent(cust);
+                var currentBillId = parseInt(document.getElementById('billId').value || '0');
+                var url = getItemsUrl + '?term=' + encodeURIComponent(v) + '&customerType=' + encodeURIComponent(cust) + '&reservePackedStock=true';
+                if (currentBillId > 0) url += '&billId=' + encodeURIComponent(currentBillId);
                 fetch(url).then(function(r) { return r.json(); }).then(function(data) {
                     if (!data || !data.success || !data.data || data.data.length == 0) return;
                     var it = data.data[0];
@@ -989,14 +1071,11 @@
                     // do not assign cost here; cost will be populated when an Item Type is selected
                     var itemIdVal = it.ItemId || it.itemId || 0;
                     $('#itemCode').data('itemId', itemIdVal);
-                    fetch(getItemTypesUrl + '?itemId=' + encodeURIComponent(itemIdVal)).then(function(r) { return r.json(); }).then(function(resp) {
-                        var sel = $('#itemType'); sel.empty(); sel.append($('<option>').val(0).text('--Item Type--'));
-                        if (resp && resp.success && resp.data) {
-                            resp.data.forEach(function(t) { sel.append($('<option>').val(t.ItemTypeId || t.itemTypeId || 0).text(t.TypeName || t.typeName)); });
-                            var selectedType = it.ItemTypeId || it.itemType || it.ItemType || it.itemTypeId || 0;
-                            if (selectedType) sel.val(selectedType).trigger('change');
-                        }
-                    }).catch(function() { });
+                    $('#itemCode').data('stockQuantity', Number(it.PhysicalStockQuantity ?? it.physicalStockQuantity ?? it.StockQuantity ?? it.stockQuantity ?? 0));
+                    $('#itemCode').data('availableQuantity', Number(it.AvailableQuantity ?? it.availableQuantity ?? it.StockQuantity ?? it.stockQuantity ?? 0));
+                    $('#itemCode').data('reservedQuantity', Number(it.ReservedQuantity ?? it.reservedQuantity ?? 0));
+                    var selectedType = it.ItemTypeId || it.itemType || it.ItemType || it.itemTypeId || 0;
+                    loadBillingItemTypes(itemIdVal, selectedType);
                 }).catch(function() { });
             });
 
@@ -1038,7 +1117,7 @@
                     itemCode: itemCodeVal,
                     itemName: document.getElementById('itemName').value || '',
                     itemTypeId: itemTypeId,
-                    itemTypeName: $('#itemType option:selected').text() || '',
+                    itemTypeName: $('#itemTypeSearch').val() || '',
                     detailed: '',
                     // quantity and qtyPerType will be set after fetching type info (stored as base units)
                      quantity: 0,
@@ -1046,7 +1125,7 @@
                      itemPrice: price,
                      sellType: itemTypeId,
                      sellQty: qty,
-                     originalEntry: qty + ' ' + ($('#itemType option:selected').text() || '') + "'s"
+                     originalEntry: qty + ' ' + ($('#itemTypeSearch').val() || '') + "'s"
                 };
 
                 // First get type-to-base-quantity mapping so we can request stock description at lowest level
@@ -1522,7 +1601,10 @@
             } catch (e) { }
             try {
                 var discountPercEl = document.getElementById('discountPercentage');
-                if (discountPercEl) discountPercEl.addEventListener('input', function() { try { recalcTotals(); } catch (e) { } });
+                if (discountPercEl) {
+                    discountPercEl.addEventListener('input', function() { try { recalcTotals(); } catch (e) { } });
+                    discountPercEl.addEventListener('change', function() { try { recalcTotals(); } catch (e) { } });
+                }
             } catch (e) { }
             try {
                 var stateRadios = document.querySelectorAll('input[name="stateType"]');
@@ -1547,9 +1629,11 @@
                 $('#itemCode').data('itemId', rowData.itemId || 0);
                 if (rowData.itemTypeId) {
                     $('#itemType').val(rowData.itemTypeId);
+                    $('#itemTypeItemId').val(rowData.itemId || '');
+                    $('#itemTypeSearch').val(rowData.itemTypeName || '');
+                    $('#itemTypeSearch').prop('disabled', false);
                 } else if (rowData.itemTypeName) {
-                    // try to select by text if id not present
-                    $('#itemType option').filter(function() { return $(this).text() === rowData.itemTypeName; }).prop('selected', true);
+                    $('#itemTypeSearch').val(rowData.itemTypeName);
                 }
                 // do not change Add button or editing state when prefilling for edit
                 // scroll to top inputs
@@ -1658,12 +1742,12 @@
                             rows = table.getData();
                     } catch (e) { rows = []; }
                     return rows.map(function(r) {
-                        // OriginalCost: use r.originalCost if present else itemPrice per base unit
-                        var original = (r.originalCost !== undefined && r.originalCost !== null) ? Number(r.originalCost) : (Number(r.itemPrice || 0) || 0);
                         // ItemPrice is the final price for bill (per base unit)
                         var itemPriceFinal = Number(r.itemPrice || 0) || 0;
+                        // OriginalCost: use r.originalCost if positive, else itemPrice per base unit
+                        var original = (r.originalCost !== undefined && r.originalCost !== null && Number(r.originalCost) > 0) ? Number(r.originalCost) : itemPriceFinal;
                         // Preserve client-side price modification state for persistence.
-                        var changed = (r.changedPrice !== undefined && r.changedPrice !== null) ? Number(r.changedPrice) : null;
+                        var changed = (r.changedPrice !== undefined && r.changedPrice !== null && Number(r.changedPrice) > 0) ? Number(r.changedPrice) : null;
                         var isModifiedFlag = !!r.isPriceModified;
                         if (isModifiedFlag && changed === null) changed = itemPriceFinal;
                         if (!isModifiedFlag) changed = null;
@@ -1734,10 +1818,28 @@
                     };
 
                     var postBillingUrl = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Url.Action("FireWorksBilling", "Billing")));
-                    fetch(postBillingUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
-                        .then(function(r) { return r.json(); })
+                    fetch(postBillingUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }, body: JSON.stringify(payload) })
+                        .then(function(response) {
+                            return response.text().then(function(text) {
+                                var result;
+                                try { result = text ? JSON.parse(text) : null; }
+                                catch (_error) {
+                                    if (response.redirected || (response.headers.get('content-type') || '').indexOf('text/html') >= 0) {
+                                        throw new Error('Your sign-in needs to be renewed. Sign in again; your unsaved bill will be restored in this tab.');
+                                    }
+                                    throw new Error('The server returned an incomplete response. Your bill is saved as a browser draft; review it before retrying.');
+                                }
+                                if (response.status === 401) throw new Error('Your sign-in needs to be renewed. Sign in again; your unsaved bill will be restored in this tab.');
+                                if (!response.ok) throw new Error(result && result.message ? result.message : 'Billing request failed (' + response.status + ').');
+                                if (!result) throw new Error('The server returned an empty response. Your bill is saved as a browser draft; review it before retrying.');
+                                return result;
+                            });
+                        })
                         .then(function(resp) {
                             if (resp && resp.success) {
+                                if (window.BillingDraftRecovery) window.BillingDraftRecovery.clear();
+                                var draftNotice = document.getElementById('billingDraftNotice');
+                                if (draftNotice) draftNotice.classList.add('d-none');
                                 alert('Bill generated successfully');
                                 if (resp.billId) {
                                     document.getElementById('billId').value = resp.billId;
@@ -1818,11 +1920,11 @@
                                 alert('Error: ' + message);
                             }
                         })
-                        .catch(function() {
+                        .catch(function(error) {
                             saveInProgress = false;
                             saveButton.disabled = false;
                             saveButton.textContent = saveButton.dataset.originalText || 'Save';
-                            alert('Error saving billing');
+                            alert(error && error.message ? error.message : 'Unable to save billing. Your unsaved bill is retained in this browser tab.');
                         });
                 }
 
@@ -1841,6 +1943,9 @@
 
             document.getElementById('clearForm').addEventListener('click', function(e) {
                 e.preventDefault();
+                if (window.BillingDraftRecovery) window.BillingDraftRecovery.clear();
+                var draftNotice = document.getElementById('billingDraftNotice');
+                if (draftNotice) draftNotice.classList.add('d-none');
                 try { if (table && table.clearData) table.clearData(); } catch (e) { }
                 document.getElementById('customerName').value = ''; document.getElementById('address').value = ''; document.getElementById('invoiceNo').value = ''; document.getElementById('billAmount').value = '0'; document.getElementById('billId').value = '0';
                 try { document.getElementById('mobile').value = ''; } catch (e) { }

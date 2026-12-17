@@ -141,12 +141,15 @@
                 const rows = JSON.parse(gridElement.dataset.rows || '[]');
                 const table = new Tabulator(gridElement, {
                     data: rows,
-                    layout: 'fitColumns',
-                    responsiveLayout: 'collapse',
+                    // Keep editable dispatch cells in the actual grid on narrow screens.
+                    // Tabulator's collapse renderer moves hidden cells into a detail panel
+                    // that does not provide the normal cell editor interaction.
+                    layout: 'fitData',
+                    responsiveLayout: false,
+                    editTriggerEvent: 'click',
                     columnDefaults: {
                         resizable: false,
                         headerWordWrap: true,
-                        minWidth: 0,
                         vertAlign: 'middle'
                     },
                     columnCalcs: 'bottom',
@@ -156,7 +159,7 @@
                         { title: 'Allocated Details', field: 'Stock', width: 200, hozAlign: 'left' },
                         { title: 'Allocated', field: 'AllocatedQty', hozAlign: 'right', width: 105, bottomCalc: 'sum' },
                         {
-                            title: 'Dispatch', field: 'DispatchQty', hozAlign: 'right', width: 105, bottomCalc: 'sum',
+                            title: 'Dispatch', field: 'DispatchQty', hozAlign: 'right', width: 105, minWidth: 100, bottomCalc: 'sum',
                             editor: (@role == 1 || @role == 2) ? 'number' : false,
                             editable: function (cell) {
                                 const row = cell.getRow().getData();
@@ -225,6 +228,10 @@
                             }
                         }
                     ]
+                });
+                table.on('cellTap', function (_event, cell) {
+                    const definition = cell.getColumn().getDefinition();
+                    if (definition && definition.editor && !cell.getElement().classList.contains('tabulator-editing')) cell.edit();
                 });
                 gridElement._packingTable = table;
                 updateGodownSummary(gridElement, table);

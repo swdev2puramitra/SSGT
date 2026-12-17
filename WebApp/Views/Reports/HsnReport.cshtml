@@ -1,0 +1,45 @@
+@{
+    ViewData["Title"] = "HSN Report";
+}
+
+<div class="container-fluid py-3 hsn-report-page"
+     data-url="@Url.Action("GetHsnReport", "Reports")"
+     data-pdf-url="@Url.Action("PreviewHsnReportPdf", "Reports")">
+    <div class="dashboard-header mb-3">
+        <h1 class="h3 mb-1">HSN Report</h1>
+        <p class="text-muted mb-0">Preview HSN summary by date range and print when required.</p>
+    </div>
+
+    <form id="hsnReportFilters" class="card p-3 mb-3" autocomplete="off">
+        <div class="row g-3 align-items-end">
+            <div class="col-12 col-sm-6 col-lg-2">
+                <label class="form-label" for="hsnFromDate">From Date</label>
+                <input id="hsnFromDate" type="date" class="form-control" required />
+            </div>
+            <div class="col-12 col-sm-6 col-lg-2">
+                <label class="form-label" for="hsnToDate">To Date</label>
+                <input id="hsnToDate" type="date" class="form-control" required />
+            </div>
+            <div class="col-12 col-lg-5 d-flex flex-wrap gap-2">
+                <button id="getHsnReport" type="submit" class="btn btn-primary">Preview</button>
+                <button id="printHsnReport" type="button" class="btn btn-success">Print</button>
+                <button id="clearHsnReport" type="button" class="btn btn-outline-secondary">Clear</button>
+            </div>
+            <div class="col-12 col-lg-3 text-lg-end">
+                <div class="text-muted small">Total Invoice Price</div>
+                <div id="hsnGrandTotal" class="fs-5 fw-semibold text-success" aria-live="polite">0.00</div>
+            </div>
+        </div>
+        <div id="hsnReportMessage" class="alert d-none mt-3 mb-0" role="status"></div>
+    </form>
+
+    <div id="hsnGridWrapper" class="tabulator-wrapper">
+        <div id="hsnReportGrid" aria-label="HSN report preview"></div>
+    </div>
+</div>
+
+@section Scripts {
+    <partial name="_TabulatorScripts" />
+    <script src="~/js/Reports/hsn-report.js" asp-append-version="true"></script>
+}
+

@@ -1,0 +1,99 @@
+@model WebApp.Models.CategoryManagementViewModel
+@using System.Text.Json
+@{
+    ViewData["Title"] = "Categories";
+    var canManage = ViewBag.CanManageCategories is bool allowed && allowed;
+}
+
+<div class="container-fluid py-3 category-page">
+    <div class="mb-3">
+        <h1 class="h3 mb-1">Category</h1>
+        <p class="text-muted mb-0">Add categories, update their names, and control whether they are active.</p>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(Model.Message))
+    {
+        <div class="alert @(Model.IsSuccess ? "alert-success" : "alert-warning")" role="status">@Model.Message</div>
+    }
+
+    <div class="row g-4">
+        <div class="col-12 col-lg-5 col-xl-4">
+            <section class="card shadow-sm">
+                <div class="card-header category-card-header">
+                    <h2 class="h5 mb-0">@(Model.EditId.HasValue ? "Edit Category" : "Add Category")</h2>
+                </div>
+                <div class="card-body">
+                    @if (!canManage)
+                    {
+                        <div class="alert alert-info mb-0">You can view categories. An administrator is required to add or edit them.</div>
+                    }
+                    else
+                    {
+                        <form asp-controller="Masters" asp-action="SaveCategory" method="post">
+                            @Html.AntiForgeryToken()
+                            <input asp-for="EditId" type="hidden" />
+                            <input asp-for="Search" type="hidden" />
+
+                            <div class="mb-3">
+                                <label asp-for="CategoryName" class="form-label"></label>
+                                <input asp-for="CategoryName" class="form-control" maxlength="50" autocomplete="off" autofocus />
+                                <span asp-validation-for="CategoryName" class="text-danger"></span>
+                            </div>
+
+                            <fieldset class="mb-4">
+                                <legend class="form-label fs-6">Status</legend>
+                                <div class="form-check form-check-inline">
+                                    <input asp-for="IsActive" class="form-check-input" type="radio" value="true" id="categoryActive" />
+                                    <label class="form-check-label" for="categoryActive">Active</label>
+                                </div>
+                                <div class="form-check form-check-inline">
+                                    <input asp-for="IsActive" class="form-check-input" type="radio" value="false" id="categoryInactive" />
+                                    <label class="form-check-label" for="categoryInactive">Inactive</label>
+                                </div>
+                                <span asp-validation-for="IsActive" class="text-danger"></span>
+                            </fieldset>
+
+                            <div class="d-flex flex-wrap gap-2">
+                                <button class="btn btn-primary" type="submit">@(Model.EditId.HasValue ? "Save Changes" : "Save Category")</button>
+                                <a class="btn btn-outline-secondary" asp-controller="Masters" asp-action="Category" asp-route-search="@Model.Search">Clear</a>
+                            </div>
+                        </form>
+                    }
+                </div>
+            </section>
+        </div>
+
+        <div class="col-12 col-lg-7 col-xl-8">
+            <section class="card shadow-sm">
+                <div class="card-header category-card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+                    <h2 class="h5 mb-0">Category List <span class="badge text-bg-secondary">@Model.Categories.Count</span></h2>
+                    <form id="categorySearchForm" class="d-flex gap-2" role="search">
+                        <label class="visually-hidden" for="categorySearch">Search categories</label>
+                        <input id="categorySearch" name="search" value="@Model.Search" class="form-control" type="search" placeholder="Search category" />
+                        <button class="btn btn-outline-primary" type="submit">Search</button>
+                        <button id="clearCategorySearch" class="btn btn-outline-secondary" type="button">Clear</button>
+                    </form>
+                </div>
+                <div class="category-grid-wrap">
+                    <div id="categoryGrid" aria-label="Categories"></div>
+                </div>
+            </section>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <partial name="_ValidationScriptsPartial" />
+    <partial name="_TabulatorScripts" />
+    <link rel="stylesheet" href="~/css/masters/category.css" asp-append-version="true" />
+    <script type="application/json" id="categoryGridData">@Html.Raw(JsonSerializer.Serialize(Model.Categories, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase }))</script>
+    <script>
+        window.categoryPageConfig = {
+            canManage: @canManage.ToString().ToLowerInvariant(),
+            editUrl: '@Url.Action("Category", "Masters")',
+            deleteUrl: '@Url.Action("DeleteCategory", "Masters")',
+            editedId: @(Model.EditId ?? 0)
+        };
+    </script>
+    <script src="~/js/Masters/category.js" asp-append-version="true"></script>
+}

@@ -17,68 +17,21 @@
     }
 
     <div class="tabulator-wrapper">
+        <form id="itemStockOrderFilterForm" class="d-flex flex-wrap gap-2 align-items-center mb-2" role="search">
+            <label class="visually-hidden" for="itemStockOrderItemFilter">Filter items</label>
+            <input id="itemStockOrderItemFilter" class="form-control" type="search" placeholder="Search item name, code or ID" autocomplete="off" />
+            <button class="btn btn-outline-primary" type="submit">Filter</button>
+            <button id="clearItemStockOrderFilter" class="btn btn-outline-secondary" type="button">Clear</button>
+            <span id="itemStockOrderFilterCount" class="text-muted small" aria-live="polite"></span>
+        </form>
         <div id="itemStockOrderGrid"></div>
     </div>
 </div>
 
 @section Scripts {
-    @Html.Partial("_TabulatorScripts")
+    <partial name="_TabulatorScripts" />
     <script>
-        window.TABULATOR_COLUMNS = [
-            { title: 'SL', field: 'slNo', width: 60, hozAlign: 'center' },
-            { title: 'Item Code', field: 'itemCode', width: 120 },
-            { title: 'Item Name', field: 'itemName', minWidth: 220 },
-            { title: 'Stock Available', field: 'availableQuantity', width: 150, hozAlign: 'right' },
-            { title: 'Available Details', field: 'availableDetails', minWidth: 190 },
-            { title: 'Ordered', field: 'orderedQuantity', width: 120, hozAlign: 'right' },
-            { title: 'Ordered Details', field: 'orderedDetails', minWidth: 190 },
-            {
-                title: 'Required', field: 'requiredQuantity', width: 120, hozAlign: 'right', formatter: function(cell) {
-                    var value = Number(cell.getValue() || 0);
-                    return value > 0 ? '<span class="text-danger fw-bold">' + value + '</span>' : '<span class="text-success fw-bold">0</span>';
-                }
-            },
-            { title: 'Required Details', field: 'requiredDetails', minWidth: 190 }
-        ];
-        window.TABULATOR_CONFIG = {
-            selector: '#itemStockOrderGrid',
-            initialData: @Html.Raw(JsonSerializer.Serialize(rows, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase })),
-            paginationMode: 'local',
-            pageSize: 15,
-            totalCount: @rows.Count
-        };
+        window.itemStockOrderReportData = @Html.Raw(JsonSerializer.Serialize(rows, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase }));
     </script>
-    @* Report-specific initializer retained for reference; the shared helper below is active.
-    <script>
-        (function () {
-            function initializeReportGrid() {
-                var config = window.TABULATOR_CONFIG || {};
-                var container = document.querySelector(config.selector || '#itemStockOrderGrid');
-                if (!container || !window.TabulatorHelper) return;
-
-                TabulatorHelper.createTabulator(container, {
-                    data: config.initialData || [],
-                    columns: window.TABULATOR_COLUMNS || [],
-                    pagination: 'local',
-                    paginationSize: config.pageSize || 25,
-                    paginationSizeSelector: [25, 50, 100],
-                    placeholder: 'No records found',
-                    layout: 'fitColumns',
-                    layoutColumnsOnNewData: true
-                }).then(function (table) {
-                    window._tabulator_table = table;
-                }).catch(function (error) {
-                    console.error('Failed to initialize item stock/order report grid', error);
-                });
-            }
-
-            if (document.readyState === 'loading') {
-                document.addEventListener('DOMContentLoaded', initializeReportGrid);
-            } else {
-                initializeReportGrid();
-            }
-        })();
-    </script>
-    *@
-    @Html.Partial("_TabulatorHelper")
+    <script src="~/js/Reports/item-stock-order-report.js" asp-append-version="true"></script>
 }

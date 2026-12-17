@@ -1,6 +1,5 @@
 @{
     ViewData["Title"] = "Stock Inventory";
-    var godowns = ViewBag.Godowns as List<WebApp.Models.FwMasterGodown> ?? new List<WebApp.Models.FwMasterGodown>();
 }
 
 <div class="container-fluid mt-0 mb-1">
@@ -18,14 +17,9 @@
     <div class="filters-section">
         <div class="filter-row">
             <div class="filter-group">
-                <label for="godownFilter">Select Godown</label>
-                <select id="godownFilter" class="form-control filter-select">
-                    <option value="">-- Select Godown --</option>
-                    @foreach (var godown in godowns)
-                    {
-                        <option value="@godown.Id">@godown.GodownDescription</option>
-                    }
-                </select>
+                <label for="godownSearch">Select Godown</label>
+                <input id="godownFilter" type="hidden" />
+                <input id="godownSearch" class="form-control filter-select" placeholder="Search godown" autocomplete="off" data-master-autocomplete data-target-id="godownFilter" data-autocomplete-url="@Url.Action("SuggestGodowns", "Masters")" data-min-length="0" />
             </div>
             <div class="filter-group">
                 <label for="itemSearch">Item name or code</label>
@@ -84,7 +78,7 @@
 </div>
 
 @section Scripts {
-    @Html.Partial("_TabulatorScripts")
+    <partial name="_TabulatorScripts" />
 
     <script>
         // Define columns for stock inventory grid
@@ -337,6 +331,7 @@
         // Clear button handler
         document.getElementById('clearButton').addEventListener('click', function() {
             document.getElementById('godownFilter').value = '';
+            document.getElementById('godownSearch').value = '';
             var itemSearch = document.getElementById('itemSearch');
             itemSearch.value = '';
             itemSearch.disabled = true;
@@ -360,7 +355,7 @@
         };
     </script>
 
-    @Html.Partial("_TabulatorHelper")
+    <partial name="_TabulatorHelper" />
 
     <script>
         // Override TabulatorHelper to store grid instance and customize for stock view

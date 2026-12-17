@@ -88,6 +88,10 @@ public partial class SsgtContext : DbContext
 
     public virtual DbSet<StockTransferDto> StockTransfers { get; set; }
 
+    public virtual DbSet<HsnReportSpRow> HsnReportRows { get; set; }
+
+    public virtual DbSet<TaxAmountReportSpRow> TaxAmountReportRows { get; set; }
+
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
     {
         // Connection string is configured in Program.cs via dependency injection
@@ -1023,6 +1027,25 @@ public partial class SsgtContext : DbContext
         modelBuilder.Entity<StockTransferDto>(entity =>
         {
             entity.HasNoKey();
+            entity.ToView(null);
+        });
+
+        modelBuilder.Entity<HsnReportSpRow>(entity =>
+        {
+            entity.HasNoKey();
+            entity.Property(e => e.InvoicePrice).HasColumnType("decimal(18, 2)");
+            entity.ToView(null);
+        });
+
+        modelBuilder.Entity<TaxAmountReportSpRow>(entity =>
+        {
+            entity.HasNoKey();
+            entity.Property(e => e.GST).HasColumnType("decimal(18, 2)");
+            entity.Property(e => e.TaxableAmount).HasColumnType("decimal(18, 2)");
+            entity.Property(e => e.CGST).HasColumnType("decimal(18, 2)");
+            entity.Property(e => e.SGST).HasColumnType("decimal(18, 2)");
+            entity.Property(e => e.IGST).HasColumnType("decimal(18, 2)");
+            entity.Property(e => e.Total).HasColumnType("decimal(18, 2)");
             entity.ToView(null);
         });
 

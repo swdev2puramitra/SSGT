@@ -500,12 +500,12 @@ div.tabulator-cell:not([style*="color"]) {
    after the general Tabulator theme so row colors are not overridden. */
 .tabulator .tabulator-tableholder .tabulator-table .tabulator-row.item-stock-empty,
 .tabulator .tabulator-tableholder .tabulator-table .tabulator-row.item-stock-empty .tabulator-cell {
-    background-color: #dc3545 !important;
+    background-color: #c5404d !important;
     color: #ffffff !important;
 }
 .tabulator .tabulator-tableholder .tabulator-table .tabulator-row.item-stock-low,
 .tabulator .tabulator-tableholder .tabulator-table .tabulator-row.item-stock-low .tabulator-cell {
-    background-color: #ffc107 !important;
+    background-color: #f2d88b !important;
     color: #212529 !important;
 }
 .tabulator .tabulator-tableholder .tabulator-table .tabulator-row.item-stock-available,
@@ -516,3 +516,39 @@ div.tabulator-cell:not([style*="color"]) {
 .tabulator .tabulator-row.item-stock-empty .tabulator-cell * { color: #ffffff !important; }
 .tabulator .tabulator-row.item-stock-low .tabulator-cell * { color: #212529 !important; }
 .tabulator .tabulator-row.item-stock-available .tabulator-cell * { color: #ffffff !important; }
+
+/* Group header and bottomCalc summary rows for dark theme */
+.tabulator .tabulator-tableholder .tabulator-table .tabulator-row.tabulator-group {
+    background-color: var(--color-bg-tertiary, #2a2820) !important;
+    color: var(--color-text-primary, #ffffff) !important;
+    border-top: 1px solid var(--color-border-light, #3a3a30) !important;
+    border-bottom: 1px solid var(--color-border-light, #3a3a30) !important;
+}
+.tabulator .tabulator-tableholder .tabulator-table .tabulator-row.tabulator-group span {
+    color: var(--color-text-secondary, #d0d0d0) !important;
+}
+.tabulator .tabulator-footer .tabulator-calcs-holder,
+.tabulator .tabulator-footer .tabulator-calcs-holder .tabulator-row.tabulator-calcs,
+.tabulator .tabulator-tableholder .tabulator-table .tabulator-row.tabulator-calcs {
+    background-color: var(--color-bg-tertiary, #2a2820) !important;
+    color: var(--color-text-primary, #ffffff) !important;
+    font-weight: 600;
+}
+.tabulator .tabulator-footer .tabulator-calcs-holder .tabulator-cell,
+.tabulator .tabulator-row.tabulator-calcs .tabulator-cell {
+    color: var(--color-text-primary, #ffffff) !important;
+    border-top: 1px solid var(--color-border-light, #3a3a30) !important;
+}
+
+/* Make inline Tabulator editing practical on touch screens and prevent mobile zoom on focus. */
+.tabulator .tabulator-cell {
+    touch-action: manipulation;
+}
+.tabulator .tabulator-cell.tabulator-editing input,
+.tabulator .tabulator-cell.tabulator-editing select,
+.tabulator .tabulator-cell.tabulator-editing textarea {
+    box-sizing: border-box;
+    max-width: 100%;
+    min-height: 2.25rem;
+    font-size: 16px;
+}

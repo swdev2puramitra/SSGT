@@ -105,8 +105,9 @@
             timer = setTimeout(function () {
                 fetch(config.suggestItemsUrl + '?term=' + encodeURIComponent(term))
                     .then(function (response) { return response.json(); })
-                    .then(function (options) {
+                    .then(function (result) {
                         if (version !== requestVersion || input.value.trim() !== term) return;
+                        var options = result && result.success ? result.data : [];
                         (options || []).forEach(function (option) {
                             var button = document.createElement('button');
                             button.type = 'button';

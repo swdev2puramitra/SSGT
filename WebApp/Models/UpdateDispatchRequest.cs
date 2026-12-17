@@ -4,7 +4,7 @@ namespace WebApp.Models
     {
         public long BillId { get; set; }
         public List<PackedItem> PackedItems { get; set; } = new List<PackedItem>();
-        public string PackingNotes { get; set; }
+        public string? PackingNotes { get; set; }
     }
 
     public class PackedItem

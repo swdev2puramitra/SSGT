@@ -1,0 +1,163 @@
+.category-page .category-card-header {
+    background: var(--color-bg-secondary, #1a1810);
+    color: var(--color-text-primary, #fff);
+    border-bottom-color: var(--color-border-light, #3a3a30);
+    border-top-left-radius: calc(var(--radius-lg, 0.75rem) - 1px);
+    border-top-right-radius: calc(var(--radius-lg, 0.75rem) - 1px);
+}
+
+.category-page .card {
+    overflow: hidden;
+}
+
+.category-page fieldset .form-check-inline {
+    display: inline-flex;
+    align-items: center;
+    margin: 0 1rem 0 0;
+    padding: 0;
+}
+
+.category-page fieldset .form-check-input[type="radio"] {
+    position: static;
+    float: none;
+    margin: 0 0.4rem 0 0;
+    flex: 0 0 auto;
+}
+
+.category-page .category-grid-wrap {
+    padding: 0 1rem 1rem;
+}
+
+.category-page .tabulator-wrapper {
+    display: block !important;
+    overflow-x: auto;
+    padding: 0;
+}
+
+.category-page .tabulator-wrapper > .tabulator {
+    width: 100% !important;
+    max-width: none !important;
+    min-width: 600px !important;
+    margin: 0 !important;
+}
+
+.subcategory-page .tabulator-wrapper > .tabulator {
+    min-width: 650px !important;
+}
+
+.item-conversion-page #conversionItemsGrid {
+    width: 100% !important;
+    min-width: 0 !important;
+}
+
+.item-conversion-page .item-conversion-grid-wrap > .tabulator-wrapper {
+    overflow-x: auto;
+}
+
+.item-conversion-page .item-conversion-grid-wrap > .tabulator-wrapper > .tabulator {
+    min-width: 326px !important;
+}
+
+.item-management-page .item-quantity-grid-wrap,
+.item-management-page .item-quantity-grid-wrap > .tabulator-wrapper,
+.item-management-page #itemQuantitiesGrid {
+    width: 100% !important;
+}
+
+.item-management-page .item-quantity-grid-wrap > .tabulator-wrapper {
+    overflow-x: hidden;
+}
+
+.item-management-page .item-quantity-grid-wrap {
+    box-sizing: border-box;
+    padding: 0;
+    overflow-x: hidden;
+}
+
+.item-management-page .item-quantity-grid-wrap .tabulator {
+    width: 100% !important;
+    min-width: 0 !important;
+}
+
+.item-management-page .item-base-prices {
+    padding: 1rem;
+    border: 1px solid var(--color-border-light, #3a3a30);
+    border-radius: var(--radius-lg, 0.75rem);
+    background: var(--color-bg-secondary, #1a1810);
+}
+
+.item-management-page #itemQuantitiesGrid .tabulator-header .tabulator-col-title {
+    white-space: normal !important;
+    text-overflow: clip !important;
+    overflow-wrap: normal;
+}
+
+.item-management-page #itemQuantitiesGrid .tabulator-cell[tabulator-field="itemTypeName"] {
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.item-management-page #itemQuantitiesGrid .tabulator-cell[tabulator-field="quantity"] {
+    touch-action: manipulation;
+    cursor: pointer;
+}
+
+.item-management-page #itemQuantitiesGrid .tabulator-cell.tabulator-editing input {
+    width: 100%;
+    min-height: 2.25rem;
+    font-size: 16px;
+}
+
+.category-page .category-status {
+    display: inline-block;
+    min-width: 2.25rem;
+    padding: 0.15rem 0.5rem;
+    border-radius: 999px;
+    font-size: 0.8rem;
+    font-weight: 600;
+}
+
+.category-page .category-status.is-active {
+    color: #fff;
+    background: #198754;
+}
+
+.category-page .category-status.is-inactive {
+    color: #fff;
+    background: #6c757d;
+}
+
+.category-page .category-row-selected .tabulator-cell {
+    background: rgba(13, 202, 240, 0.12);
+}
+
+.category-page .category-edit-button {
+    min-width: 3.5rem;
+}
+
+.category-page .category-row-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+}
+
+@media (max-width: 575.98px) {
+    .category-page .category-grid-wrap {
+        padding: 0 0.75rem 0.75rem;
+    }
+
+    .category-page #categorySearchForm {
+        width: 100%;
+    }
+
+    .category-page #categorySearch {
+        min-width: 0;
+    }
+
+    .item-management-page #itemQuantitiesGrid .tabulator-header .tabulator-col-title,
+    .item-management-page #itemQuantitiesGrid .tabulator-cell[tabulator-field="itemTypeName"] {
+        overflow-wrap: anywhere;
+        white-space: normal;
+    }
+
+}

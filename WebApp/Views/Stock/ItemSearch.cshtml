@@ -61,7 +61,7 @@
 </style>
 
 @section Scripts {
-    @Html.Partial("_TabulatorScripts")
+    <partial name="_TabulatorScripts" />
 
     <script>
         window.TABULATOR_COLUMNS = [
@@ -119,7 +119,7 @@
         };
     </script>
 
-    @Html.Partial("_TabulatorHelper")
+    <partial name="_TabulatorHelper" />
 
     <script>
         (function() {
@@ -162,10 +162,11 @@
                 timer = setTimeout(function() {
                     fetch(suggestionsUrl + '?term=' + encodeURIComponent(term))
                         .then(function(response) { return response.json(); })
-                        .then(function(options) {
+                        .then(function(result) {
                             if (version !== requestVersion || itemInput.value.trim() !== term) return;
 
                             suggestions.replaceChildren();
+                            var options = result && result.success ? result.data : [];
                             (options || []).forEach(function(option) {
                                 var button = document.createElement('button');
                                 button.type = 'button';

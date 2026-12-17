@@ -198,7 +198,7 @@ namespace WebApp.Services
         /// </summary>
         public string GetCacheVersion()
         {
-            if (!_cache.TryGetValue(CACHE_KEY_VERSION, out string? version))
+            if (!_cache.TryGetValue(CACHE_KEY_VERSION, out string? version) || string.IsNullOrWhiteSpace(version))
             {
                 version = Guid.NewGuid().ToString();
                 _cache.Set(CACHE_KEY_VERSION, version, TimeSpan.FromHours(24));

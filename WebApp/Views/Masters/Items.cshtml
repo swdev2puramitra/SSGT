@@ -1,0 +1,159 @@
+@model WebApp.Models.ItemManagementViewModel
+@using System.Text.Json
+@{
+    ViewData["Title"] = "Add Inventory Item";
+    var canManage = ViewBag.CanManageItems is bool allowed && allowed;
+    var quantityRowsJson = JsonSerializer.Serialize(Model.Quantities.Select(row => new
+    {
+        itemTypeId = row.ItemTypeId,
+        itemTypeName = row.ItemTypeName,
+        quantity = row.Quantity,
+        wholeSale = row.WholeSale,
+        semiWholeSale = row.SemiWholeSale,
+        retail = row.Retail
+    }));
+}
+
+<div class="container-fluid py-3 category-page item-management-page">
+    <div class="mb-3">
+        <h1 class="h3 mb-1">@(Model.EditId.HasValue ? "Edit Inventory Item" : "Add Inventory Item")</h1>
+        <p class="text-muted mb-0">Manage item details, classification, pricing, and conversion quantities.</p>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(Model.Message))
+    {
+        <div class="alert @(Model.IsSuccess ? "alert-success" : "alert-warning")" role="status">@Model.Message</div>
+    }
+
+    <section class="card shadow-sm">
+        <div class="card-header category-card-header"><h2 class="h5 mb-0">Item Details</h2></div>
+        <div class="card-body">
+            @if (!canManage)
+            {
+                <div class="alert alert-info mb-0">You can view item details. An administrator is required to add or edit items.</div>
+            }
+            else
+            {
+                <form asp-controller="Masters" asp-action="SaveItem" method="post" id="itemForm">
+                    @Html.AntiForgeryToken()
+                    <input asp-for="EditId" type="hidden" />
+                    <input asp-for="QuantitiesJson" type="hidden" id="itemQuantitiesJson" />
+
+                    @if (Model.EditId.HasValue)
+                    {
+                        <div class="mb-3"><label class="form-label">Item ID</label><input class="form-control" value="@Model.EditId" readonly /></div>
+                    }
+
+                    <div class="row g-3">
+                        <div class="col-12 col-md-6 col-xl-4">
+                            <label asp-for="ItemCode" class="form-label"></label>
+                            <input asp-for="ItemCode" class="form-control" maxlength="15" autocomplete="off" />
+                            <span asp-validation-for="ItemCode" class="text-danger"></span>
+                        </div>
+                        <div class="col-12 col-md-6 col-xl-4">
+                            <label asp-for="ItemName" class="form-label"></label>
+                            <input asp-for="ItemName" class="form-control" maxlength="100" autocomplete="off" />
+                            <span asp-validation-for="ItemName" class="text-danger"></span>
+                        </div>
+                        <div class="col-12 col-md-6 col-xl-4">
+                            <label for="itemCompanySearch" class="form-label">Company Name</label>
+                            <input asp-for="CompanyId" type="hidden" id="itemCompany" />
+                            <input class="form-control" id="itemCompanySearch" value="@(Model.Companies.FirstOrDefault(option => option.Id == Model.CompanyId)?.Name ?? string.Empty)" data-semi-whole-sale-margin="@(Model.Companies.FirstOrDefault(option => option.Id == Model.CompanyId)?.SemiWholeSaleMargin ?? 0)" data-retail-margin="@(Model.Companies.FirstOrDefault(option => option.Id == Model.CompanyId)?.RetailMargin ?? 0)" placeholder="Search company" autocomplete="off" data-master-autocomplete data-target-id="itemCompany" data-autocomplete-url="@Url.Action("SuggestCompanies", "Masters")" data-min-length="0" />
+                            <span asp-validation-for="CompanyId" class="text-danger"></span>
+                        </div>
+                        <div class="col-12 col-md-6 col-xl-4">
+                            <label for="itemTypeSearch" class="form-label">Item Type</label>
+                            <input asp-for="ItemTypeId" type="hidden" id="itemType" />
+                            <input class="form-control" id="itemTypeSearch" value="@(Model.ItemTypes.FirstOrDefault(option => option.Id == Model.ItemTypeId)?.Name ?? string.Empty)" placeholder="Search item type" autocomplete="off" data-master-autocomplete data-target-id="itemType" data-autocomplete-url="@Url.Action("SuggestItemTypes", "Masters")" data-min-length="0" />
+                            <span asp-validation-for="ItemTypeId" class="text-danger"></span>
+                        </div>
+                        <div class="col-12 col-md-6 col-xl-4">
+                            <label for="itemCategorySearch" class="form-label">Category</label>
+                            <input asp-for="CategoryId" type="hidden" id="itemCategory" />
+                            <input class="form-control" id="itemCategorySearch" value="@(Model.Categories.FirstOrDefault(option => option.Id == Model.CategoryId)?.Name ?? string.Empty)" placeholder="Search category" autocomplete="off" data-master-autocomplete data-target-id="itemCategory" data-autocomplete-url="@Url.Action("SuggestCategories", "Masters")" data-min-length="0" />
+                            <span asp-validation-for="CategoryId" class="text-danger"></span>
+                        </div>
+                        <div class="col-12 col-md-6 col-xl-4">
+                            <label for="itemSubCategorySearch" class="form-label">Subcategory</label>
+                            <input asp-for="SubCategoryId" type="hidden" id="itemSubCategory" />
+                            <input class="form-control" id="itemSubCategorySearch" value="@(Model.SubCategories.FirstOrDefault(option => option.Id == Model.SubCategoryId)?.Name ?? string.Empty)" placeholder="Search subcategory" autocomplete="off" data-master-autocomplete data-target-id="itemSubCategory" data-autocomplete-url="@Url.Action("SuggestSubcategories", "Masters")" data-depends-on="itemCategory" data-parent-param="categoryId" data-min-length="0" />
+                            <span asp-validation-for="SubCategoryId" class="text-danger"></span>
+                        </div>
+                        <div class="col-12 col-md-6 col-xl-4">
+                            <label for="itemConversionSearch" class="form-label">Conversion</label>
+                            <input asp-for="ConversionId" type="hidden" id="itemConversion" />
+                            <input class="form-control" id="itemConversionSearch" value="@(Model.Conversions.FirstOrDefault(option => option.Id == Model.ConversionId)?.Name ?? string.Empty)" placeholder="Search conversion" autocomplete="off" data-master-autocomplete data-target-id="itemConversion" data-autocomplete-url="@Url.Action("SuggestConversions", "Masters")" data-min-length="0" />
+                            <span asp-validation-for="ConversionId" class="text-danger"></span>
+                        </div>
+                        <div class="col-12 col-md-6 col-xl-4">
+                            <label for="itemHsnSearch" class="form-label">HSN Code</label>
+                            <input asp-for="HsnId" type="hidden" id="itemHsn" />
+                            <input class="form-control" id="itemHsnSearch" value="@(Model.Hsns.FirstOrDefault(option => option.Id == Model.HsnId)?.Name ?? string.Empty)" placeholder="Search HSN code" autocomplete="off" data-master-autocomplete data-target-id="itemHsn" data-autocomplete-url="@Url.Action("SuggestHsns", "Masters")" data-min-length="0" />
+                            <span asp-validation-for="HsnId" class="text-danger"></span>
+                        </div>
+                        <div class="col-12 col-md-6 col-xl-4">
+                            <fieldset class="mt-3 mb-4">
+                                <legend class="form-label fs-6">Status</legend>
+                                <div class="form-check form-check-inline"><input asp-for="IsActive" class="form-check-input" type="radio" value="true" id="itemActive" /><label class="form-check-label" for="itemActive">Active</label></div>
+                                <div class="form-check form-check-inline"><input asp-for="IsActive" class="form-check-input" type="radio" value="false" id="itemInactive" /><label class="form-check-label" for="itemInactive">Inactive</label></div>
+                            </fieldset>
+                        </div>
+                    </div>
+
+                    <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+                        <div class="me-auto">
+                            <h3 class="h5 mb-1">Conversion Quantities</h3>
+                            <p class="small text-muted mb-0">Choose a conversion to set package quantities. Unit prices are calculated from the item prices.</p>
+                        </div>
+                        <span class="text-muted small" id="itemConversionStatus"></span>
+                    </div>
+                    <div class="row g-3 align-items-start">
+                        <div class="col-12 col-lg-8">
+                            <div class="category-grid-wrap item-quantity-grid-wrap"><div id="itemQuantitiesGrid" aria-label="Item conversion quantities"></div></div>
+                            <span asp-validation-for="QuantitiesJson" class="text-danger"></span>
+                        </div>
+                        <div class="col-12 col-lg-4">
+                            <div class="item-base-prices">
+                                <h4 class="h6 mb-3">Base Prices</h4>
+                                <div class="mb-3">
+                                    <label asp-for="WholeSalePrice" class="form-label"></label>
+                                    <input asp-for="WholeSalePrice" class="form-control" id="itemWholeSale" type="number" min="0" max="99999999.99" step="0.01" />
+                                    <span asp-validation-for="WholeSalePrice" class="text-danger"></span>
+                                </div>
+                                <div class="mb-3">
+                                    <label asp-for="SemiWholeSalePrice" class="form-label"></label>
+                                    <input asp-for="SemiWholeSalePrice" class="form-control" id="itemSemiWholeSale" type="number" min="0" max="99999999.99" step="0.01" />
+                                    <span asp-validation-for="SemiWholeSalePrice" class="text-danger"></span>
+                                </div>
+                                <div>
+                                    <label asp-for="RetailPrice" class="form-label"></label>
+                                    <input asp-for="RetailPrice" class="form-control" id="itemRetail" type="number" min="0" max="99999999.99" step="0.01" />
+                                    <span asp-validation-for="RetailPrice" class="text-danger"></span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="d-flex flex-wrap gap-2 mt-4">
+                        <button class="btn btn-primary" type="submit">@(Model.EditId.HasValue ? "Save Changes" : "Save Item")</button>
+                        <a class="btn btn-outline-secondary" asp-controller="Masters" asp-action="Items">Clear</a>
+                    </div>
+                </form>
+            }
+        </div>
+    </section>
+</div>
+
+@section Scripts {
+    <partial name="_ValidationScriptsPartial" />
+    <partial name="_TabulatorScripts" />
+    <link rel="stylesheet" href="~/css/masters/category.css" asp-append-version="true" />
+    <script type="application/json" id="itemQuantityGridData">@Html.Raw(quantityRowsJson)</script>
+    <script>
+        window.itemManagementPageConfig = {
+            canManage: @canManage.ToString().ToLowerInvariant(),
+            conversionTypesUrl: '@Url.Action("GetItemConversionTypes", "Masters")'
+        };
+    </script>
+    <script src="~/js/Masters/items.js" asp-append-version="true"></script>
+}

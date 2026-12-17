@@ -57,7 +57,7 @@
                                         @menu.MenuName
                                     </a>
                                     <ul class="dropdown-menu" aria-labelledby="navbarDropdown@(menu.MenuId)">
-                                        @foreach (var child in menu.Children)
+                                        @foreach (var child in menu.Children ?? Enumerable.Empty<MenuDTO>())
                                         {
                                             @if (child.ParentId == menu.MenuId)
                                             {

@@ -4,6 +4,7 @@ namespace WebApp.Models
     public class BillsQueryItem
     {
         public long BillId { get; set; }
+        public long? InvoiceId { get; set; }
         public string? BillNo { get; set; }
         public decimal? TotalBillAmount { get; set; }
         public DateTime? BillDate { get; set; }

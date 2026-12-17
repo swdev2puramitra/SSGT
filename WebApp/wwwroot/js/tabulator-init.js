@@ -22,6 +22,7 @@ window.TabulatorHelper = (function(){
             var defaults = {
                 layout: 'fitColumns',
                 layoutColumnsOnNewData: true,
+                editTriggerEvent: 'click',
                 placeholder: 'No data',
                 // sensible pagination defaults
                 pagination: 'remote',
@@ -157,6 +158,21 @@ window.TabulatorHelper = (function(){
             // If NO custom ajaxResponse, don't override - let Tabulator use paginationDataReceived natively
 
             var grid = new Tabulator(container, cfg);
+
+            // Tabulator's normal double-click edit gesture is difficult to use on touch screens.
+            // Start configured cell editors on a tap while leaving each column's editable rule in control.
+            try{
+                if(grid.on){
+                    grid.on('cellTap', function(_event, cell){
+                        try{
+                            var definition = cell.getColumn().getDefinition();
+                            if(definition && definition.editor && !cell.getElement().classList.contains('tabulator-editing')){
+                                cell.edit();
+                            }
+                        }catch(e){ /* ignore unsupported or non-editable cell taps */ }
+                    });
+                }
+            }catch(e){ /* ignore touch-edit setup failures */ }
 
             // listen for Tabulator dataLoaded event to re-apply paginator metadata after Tabulator internal work
             try{

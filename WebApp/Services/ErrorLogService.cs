@@ -32,7 +32,7 @@ namespace WebApp.Services
             try
             {
                 // Check if the context is not disposed before proceeding
-                if (_context?.Database.CanConnect() == false)
+                if (!_context.Database.CanConnect())
                 {
                     System.Diagnostics.Debug.WriteLine("Database context is not available for error logging");
                     return;

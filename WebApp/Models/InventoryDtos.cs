@@ -13,6 +13,10 @@ public sealed class InventoryRowDto
 
     public string StockPosition { get; set; } = string.Empty;
 
+    public int FirstLevelQuantity { get; set; }
+
+    public string FirstLevelUnit { get; set; } = string.Empty;
+
     public decimal WholeSalePrice { get; set; }
 
     public decimal SemiWholeSalePrice { get; set; }
@@ -56,6 +60,20 @@ public sealed class InventoryAutocompleteOptionDto
     public string Value { get; set; } = string.Empty;
 
     public int StockQuantity { get; set; }
+
+    public decimal? SemiWholeSaleMargin { get; set; }
+
+    public decimal? RetailMargin { get; set; }
+
+    public int ItemTypeId { get; set; }
+
+    public string TypeName { get; set; } = string.Empty;
+
+    public int QtyPerType { get; set; }
+
+    public int ItemOrder { get; set; }
+
+    public string Address { get; set; } = string.Empty;
 }
 
 public sealed class InventoryGridResponseDto

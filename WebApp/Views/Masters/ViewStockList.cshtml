@@ -34,7 +34,7 @@
 </div>
 
 @section Scripts {
-    @Html.Partial("_TabulatorScripts")
+    <partial name="_TabulatorScripts" />
     <script>
         window.TABULATOR_COLUMNS = [
             { title: 'StockId', field: 'stockId', width: 90, hozAlign: 'right' },
@@ -71,7 +71,7 @@
             suggestItemsUrl: '@Url.Action("SuggestItems", "Masters")'
         };
     </script>
-    @Html.Partial("_TabulatorHelper")
+    <partial name="_TabulatorHelper" />
     <script src="~/js/Masters/stock-list.js" asp-append-version="true"></script>
     <style>
         .item-autocomplete-filter { position: relative; }

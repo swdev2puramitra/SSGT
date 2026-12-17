@@ -2,7 +2,7 @@
     'use strict';
 
     function quantityOf(item) {
-        var value = item && (item.stockQuantity ?? item.StockQuantity ?? item.quantity ?? item.Quantity);
+        var value = item && (item.availableQuantity ?? item.AvailableQuantity ?? item.stockQuantity ?? item.StockQuantity ?? item.quantity ?? item.Quantity);
         var quantity = Number(value);
         return Number.isFinite(quantity) ? quantity : 0;
     }

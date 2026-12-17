@@ -1,0 +1,105 @@
+@model WebApp.Models.SubCategoryManagementViewModel
+@using System.Text.Json
+@{
+    ViewData["Title"] = "Subcategories";
+    var canManage = ViewBag.CanManageCategories is bool allowed && allowed;
+}
+
+<div class="container-fluid py-3 category-page subcategory-page">
+    <div class="mb-3">
+        <h1 class="h3 mb-1">Subcategory</h1>
+        <p class="text-muted mb-0">Add subcategories, assign them to a category, and manage their active status.</p>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(Model.Message))
+    {
+        <div class="alert @(Model.IsSuccess ? "alert-success" : "alert-warning")" role="status">@Model.Message</div>
+    }
+
+    <div class="row g-4">
+        <div class="col-12 col-lg-5 col-xl-4">
+            <section class="card shadow-sm">
+                <div class="card-header category-card-header">
+                    <h2 class="h5 mb-0">@(Model.EditId.HasValue ? "Edit Subcategory" : "Add Subcategory")</h2>
+                </div>
+                <div class="card-body">
+                    @if (!canManage)
+                    {
+                        <div class="alert alert-info mb-0">You can view subcategories. An administrator is required to add or edit them.</div>
+                    }
+                    else
+                    {
+                        <form asp-controller="Masters" asp-action="SaveSubCategory" method="post">
+                            @Html.AntiForgeryToken()
+                            <input asp-for="EditId" type="hidden" />
+                            <input asp-for="Search" type="hidden" />
+
+                            <div class="mb-3">
+                                <label asp-for="SubCategoryName" class="form-label"></label>
+                                <input asp-for="SubCategoryName" class="form-control" maxlength="50" autocomplete="off" autofocus />
+                                <span asp-validation-for="SubCategoryName" class="text-danger"></span>
+                            </div>
+
+                            <div class="mb-3">
+                                <label for="subcategoryCategorySearch" class="form-label">Category</label>
+                                <input asp-for="CategoryId" type="hidden" id="subcategoryCategoryId" />
+                                <input class="form-control" id="subcategoryCategorySearch" value="@(Model.Categories.FirstOrDefault(category => category.Id == Model.CategoryId)?.Name ?? string.Empty)" placeholder="Search category" autocomplete="off" data-master-autocomplete data-target-id="subcategoryCategoryId" data-autocomplete-url="@Url.Action("SuggestCategories", "Masters")" data-min-length="0" />
+                                <span asp-validation-for="CategoryId" class="text-danger"></span>
+                            </div>
+
+                            <fieldset class="mb-4">
+                                <legend class="form-label fs-6">Status</legend>
+                                <div class="form-check form-check-inline">
+                                    <input asp-for="IsActive" class="form-check-input" type="radio" value="true" id="subcategoryActive" />
+                                    <label class="form-check-label" for="subcategoryActive">Active</label>
+                                </div>
+                                <div class="form-check form-check-inline">
+                                    <input asp-for="IsActive" class="form-check-input" type="radio" value="false" id="subcategoryInactive" />
+                                    <label class="form-check-label" for="subcategoryInactive">Inactive</label>
+                                </div>
+                            </fieldset>
+
+                            <div class="d-flex flex-wrap gap-2">
+                                <button class="btn btn-primary" type="submit">@(Model.EditId.HasValue ? "Save Changes" : "Save Subcategory")</button>
+                                <a class="btn btn-outline-secondary" asp-controller="Masters" asp-action="SubCategory" asp-route-search="@Model.Search">Clear</a>
+                            </div>
+                        </form>
+                    }
+                </div>
+            </section>
+        </div>
+
+        <div class="col-12 col-lg-7 col-xl-8">
+            <section class="card shadow-sm">
+                <div class="card-header category-card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+                    <h2 class="h5 mb-0">Subcategory List <span class="badge text-bg-secondary">@Model.SubCategories.Count</span></h2>
+                    <form id="subcategorySearchForm" class="d-flex gap-2" role="search">
+                        <label class="visually-hidden" for="subcategorySearch">Search subcategories</label>
+                        <input id="subcategorySearch" name="search" value="@Model.Search" class="form-control" type="search" placeholder="Search subcategory" />
+                        <button class="btn btn-outline-primary" type="submit">Search</button>
+                        <button id="clearSubcategorySearch" class="btn btn-outline-secondary" type="button">Clear</button>
+                    </form>
+                </div>
+                <div class="category-grid-wrap">
+                    <div id="subcategoryGrid" aria-label="Subcategories"></div>
+                </div>
+            </section>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <partial name="_ValidationScriptsPartial" />
+    <partial name="_TabulatorScripts" />
+    <link rel="stylesheet" href="~/css/masters/category.css" asp-append-version="true" />
+    <script type="application/json" id="subcategoryGridData">@Html.Raw(JsonSerializer.Serialize(Model.SubCategories, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase }))</script>
+    <script>
+        window.subcategoryPageConfig = {
+            canManage: @canManage.ToString().ToLowerInvariant(),
+            editUrl: '@Url.Action("SubCategory", "Masters")',
+            deleteUrl: '@Url.Action("DeleteSubCategory", "Masters")',
+            editedId: @(Model.EditId ?? 0)
+        };
+    </script>
+    <script src="~/js/Masters/subcategory.js" asp-append-version="true"></script>
+}

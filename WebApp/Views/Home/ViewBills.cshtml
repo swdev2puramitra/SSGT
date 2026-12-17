@@ -136,7 +136,7 @@
 </div>
 
 @section Scripts {
-    @Html.Partial("_TabulatorScripts")
+    <partial name="_TabulatorScripts" />
 
     <script>
         // Define columns for this page; helper partial will reuse this variable
@@ -209,7 +209,7 @@
         };
     </script>
 
-    @Html.Partial("_TabulatorHelper")
+    <partial name="_TabulatorHelper" />
     <script>
         // View-specific dispatch handling (keeps logic out of shared helper)
         (function() {
@@ -321,9 +321,6 @@
                         else if (!estimateFlag) {
                             alert('Bill No: ' + rowData.billNo + ' is already converted to invoice')
                         }
-
-                        // Default fallback -> redirect to packing dashboard
-                        //window.location.href = '/Reports/PackingDashboard?billId=' + numericBillId;
                     }
                 });
             });

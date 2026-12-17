@@ -9,6 +9,7 @@
     {
         public Int64 SlNo { get; set; }
         public long BillId { get; set; }
+        public long? InvoiceId { get; set; }
         public string? BillNo { get; set; }
         public string? CustomerName { get; set; }
         public string? CustAddress { get; set; }

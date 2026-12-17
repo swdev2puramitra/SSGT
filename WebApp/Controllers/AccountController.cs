@@ -118,11 +118,11 @@ namespace WebApp.Controllers
             catch (Exception ex)
             {
                 // Log error but don't fail login
-                _errorLogService.LogErrorAsync(
+                await _errorLogService.LogErrorAsync(
                     "Unknown",
                     "AccountController.LoadMenusIntoSessionAsync",
                     $"UserLevel={userLevel}",
-                    ex).ConfigureAwait(false);
+                    ex);
                 System.Diagnostics.Debug.WriteLine($"Error loading menus at login: {ex.Message}");
             }
         }

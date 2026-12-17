@@ -6,14 +6,14 @@
     {
         public Int64 BillId { get; set; }
         public Int32 ItemId { get; set; }
-        public string BillNo { get; set; }
-        public string ItemName { get; set; }
-        public string ItemType { get; set; }
+        public string BillNo { get; set; } = string.Empty;
+        public string ItemName { get; set; } = string.Empty;
+        public string ItemType { get; set; } = string.Empty;
         public int BillQty { get; set; }
         public decimal ItemCost { get; set; }
         public decimal TotalCost { get; set; }
         public int GodownId { get; set; }
-        public string GodownDescription { get; set; }
+        public string GodownDescription { get; set; } = string.Empty;
         public Int32 GodownStock { get; set; }
         [NotMapped]
         public string StockDescription { get; set; } = string.Empty;
@@ -26,7 +26,7 @@
         public int RemainingQty { get; set; }
         // Quantity user is requesting to dispatch in this update/operation
         public int? DispatchQty { get; set; }
-        public string AllocatedStockPosition { get; set; }
+        public string AllocatedStockPosition { get; set; } = string.Empty;
         public int AllocatedNoOfCases { get; set; }
         public int SlNo { get; set; }
         public bool? IsPacked { get; set; }

@@ -1,0 +1,116 @@
+@model WebApp.Models.HsnManagementViewModel
+@using System.Text.Json
+@{
+    ViewData["Title"] = "HSN";
+    var canManage = ViewBag.CanManageCategories is bool allowed && allowed;
+}
+
+<div class="container-fluid py-3 category-page hsn-page">
+    <div class="mb-3">
+        <h1 class="h3 mb-1">HSN</h1>
+        <p class="text-muted mb-0">Manage HSN codes and their GST rates.</p>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(Model.Message))
+    {
+        <div class="alert @(Model.IsSuccess ? "alert-success" : "alert-warning")" role="status">@Model.Message</div>
+    }
+
+    <div class="row g-4">
+        <div class="col-12 col-lg-5 col-xl-4">
+            <section class="card shadow-sm">
+                <div class="card-header category-card-header">
+                    <h2 class="h5 mb-0">@(Model.EditId.HasValue ? "Edit HSN" : "Add HSN")</h2>
+                </div>
+                <div class="card-body">
+                    @if (!canManage)
+                    {
+                        <div class="alert alert-info mb-0">You can view HSN codes. An administrator is required to add or edit them.</div>
+                    }
+                    else
+                    {
+                        <form asp-controller="Masters" asp-action="SaveHsn" method="post">
+                            @Html.AntiForgeryToken()
+                            <input asp-for="EditId" type="hidden" />
+                            <input asp-for="Search" type="hidden" />
+
+                            <div class="mb-3">
+                                <label asp-for="HsnCode" class="form-label"></label>
+                                <input asp-for="HsnCode" class="form-control" maxlength="50" autocomplete="off" autofocus />
+                                <span asp-validation-for="HsnCode" class="text-danger"></span>
+                            </div>
+
+                            <div class="row g-3">
+                                <div class="col-12 col-sm-4">
+                                    <label asp-for="Cgst" class="form-label">CGST (%)</label>
+                                    <input asp-for="Cgst" class="form-control" type="number" min="0" max="100" step="0.01" />
+                                    <span asp-validation-for="Cgst" class="text-danger"></span>
+                                </div>
+                                <div class="col-12 col-sm-4">
+                                    <label asp-for="Sgst" class="form-label">SGST (%)</label>
+                                    <input asp-for="Sgst" class="form-control" type="number" min="0" max="100" step="0.01" />
+                                    <span asp-validation-for="Sgst" class="text-danger"></span>
+                                </div>
+                                <div class="col-12 col-sm-4">
+                                    <label asp-for="Igst" class="form-label">IGST (%)</label>
+                                    <input asp-for="Igst" class="form-control" type="number" min="0" max="100" step="0.01" />
+                                    <span asp-validation-for="Igst" class="text-danger"></span>
+                                </div>
+                            </div>
+
+                            <fieldset class="mt-3 mb-4">
+                                <legend class="form-label fs-6">Status</legend>
+                                <div class="form-check form-check-inline">
+                                    <input asp-for="IsActive" class="form-check-input" type="radio" value="true" id="hsnActive" />
+                                    <label class="form-check-label" for="hsnActive">Active</label>
+                                </div>
+                                <div class="form-check form-check-inline">
+                                    <input asp-for="IsActive" class="form-check-input" type="radio" value="false" id="hsnInactive" />
+                                    <label class="form-check-label" for="hsnInactive">Inactive</label>
+                                </div>
+                            </fieldset>
+
+                            <div class="d-flex flex-wrap gap-2">
+                                <button class="btn btn-primary" type="submit">@(Model.EditId.HasValue ? "Save Changes" : "Save HSN")</button>
+                                <a class="btn btn-outline-secondary" asp-controller="Masters" asp-action="Hsn" asp-route-search="@Model.Search">Clear</a>
+                            </div>
+                        </form>
+                    }
+                </div>
+            </section>
+        </div>
+
+        <div class="col-12 col-lg-7 col-xl-8">
+            <section class="card shadow-sm">
+                <div class="card-header category-card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+                    <h2 class="h5 mb-0">HSN List <span class="badge text-bg-secondary">@Model.Hsns.Count</span></h2>
+                    <form id="hsnSearchForm" class="d-flex gap-2" role="search">
+                        <label class="visually-hidden" for="hsnSearch">Search HSN codes</label>
+                        <input id="hsnSearch" name="search" value="@Model.Search" class="form-control" type="search" placeholder="Search HSN code" />
+                        <button class="btn btn-outline-primary" type="submit">Search</button>
+                        <button id="clearHsnSearch" class="btn btn-outline-secondary" type="button">Clear</button>
+                    </form>
+                </div>
+                <div class="category-grid-wrap">
+                    <div id="hsnGrid" aria-label="HSN codes"></div>
+                </div>
+            </section>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <partial name="_ValidationScriptsPartial" />
+    <partial name="_TabulatorScripts" />
+    <link rel="stylesheet" href="~/css/masters/category.css" asp-append-version="true" />
+    <script type="application/json" id="hsnGridData">@Html.Raw(JsonSerializer.Serialize(Model.Hsns, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase }))</script>
+    <script>
+        window.hsnPageConfig = {
+            canManage: @canManage.ToString().ToLowerInvariant(),
+            editUrl: '@Url.Action("Hsn", "Masters")',
+            deleteUrl: '@Url.Action("DeleteHsn", "Masters")',
+            editedId: @(Model.EditId ?? 0)
+        };
+    </script>
+    <script src="~/js/Masters/hsn.js" asp-append-version="true"></script>
+}

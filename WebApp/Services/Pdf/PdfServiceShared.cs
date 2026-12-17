@@ -6,10 +6,26 @@ namespace WebApp.Services.Pdf
 {
     internal static class PdfServiceShared
     {
+        public const string TermsAndConditions = "1. Once product is dispatched it's owner responsibility during transit.   2. Order estimate cannot be cancelled after receiving payment in advance.   3. Order can be modified but subjected to availability.   4. Once packing of goods is done, it cannot be altered.   5. Any objections on dispatch will be allowed within 24 hours after delivery.   6. Rates of items will be variable according to current market price.   7. Delivery of items will be done as per subject of availability. Schedule delivery date as early as possible.   8. Goods once sold cannot be taken back.   9. If any discrepancy, it is subject to Rayachoti jurisdiction.   10. Dispatch of goods will not be entertained one week before Diwali.   11. Dispatch of goods will be done as per schedule date without any delay.";
+
+        public static string? GetWatermarkPath(string webRootPath)
+        {
+            if (string.IsNullOrWhiteSpace(webRootPath))
+                return null;
+
+            var watermarkPath = Path.Combine(webRootPath, "images", "watermark.jpeg");
+            return File.Exists(watermarkPath) ? watermarkPath : null;
+        }
+
         // Resize large images to a safe maximum dimension and return a temporary file path
         public static string PrepareImage(string sourcePath, int targetWidth = 800, int targetHeight = 800)
         {
             if (string.IsNullOrWhiteSpace(sourcePath) || !File.Exists(sourcePath))
+                return sourcePath;
+
+            // System.Drawing.Common is only supported on Windows. On other platforms
+            // let QuestPDF consume the original image file directly.
+            if (!OperatingSystem.IsWindows())
                 return sourcePath;
 
             try
@@ -54,8 +70,7 @@ namespace WebApp.Services.Pdf
             }
         }
 
-        // Standard table cell style used across all PDF templates
-        // Ensures every table cell has a visible border and consistent padding/color
+        // Standard table cell style used across all PDF templates.
         public static QuestPDF.Infrastructure.IContainer TableCellStyle(QuestPDF.Infrastructure.IContainer c)
         {
             return c.Border(0.5f).Padding(4).BorderColor(QuestPDF.Helpers.Colors.Grey.Medium);

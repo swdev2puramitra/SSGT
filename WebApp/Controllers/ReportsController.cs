@@ -1,9 +1,11 @@
 ﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using System.Data;
 using System.Security.Claims;
 using WebApp.Models;
 using WebApp.Services;
+using WebApp.Services.Pdf;
 
 namespace WebApp.Controllers
 {
@@ -12,11 +14,464 @@ namespace WebApp.Controllers
     {
         private readonly SsgtContext _context;
         private readonly IErrorLogService _errorLogService;
+        private readonly HsnReportPdfService _hsnReportPdfService;
+        private readonly TaxAmountReportPdfService _taxAmountReportPdfService;
 
-        public ReportsController(SsgtContext context, IMenuService menuService, IErrorLogService errorLogService)
+        public ReportsController(
+            SsgtContext context,
+            IMenuService menuService,
+            IErrorLogService errorLogService,
+            HsnReportPdfService hsnReportPdfService,
+            TaxAmountReportPdfService taxAmountReportPdfService)
         {
             _context = context;
             _errorLogService = errorLogService;
+            _hsnReportPdfService = hsnReportPdfService;
+            _taxAmountReportPdfService = taxAmountReportPdfService;
+        }
+
+        [HttpGet]
+        public async Task<IActionResult> StockTrend(CancellationToken cancellationToken = default)
+        {
+            LoadMenusFromSession();
+            ViewBag.CustomerTypes = await _context.FwMasterCustomerTypes
+                .AsNoTracking()
+                .Where(type => type.IsActive == true)
+                .OrderBy(type => type.TypeId)
+                .Select(type => new StockTrendCustomerTypeDto
+                {
+                    TypeId = type.TypeId,
+                    CustomerTypeName = type.CustTypeName
+                })
+                .ToListAsync(cancellationToken);
+            return View();
+        }
+
+        [HttpGet]
+        public async Task<IActionResult> GetStockTrend(
+            DateTime? fromDate,
+            DateTime? toDate,
+            int? customerType,
+            int page = 1,
+            int pageSize = 20,
+            CancellationToken cancellationToken = default)
+        {
+            if (!fromDate.HasValue || !toDate.HasValue)
+                return BadRequest(new { message = "Select both a from date and a to date." });
+
+            var startDate = fromDate.Value.Date;
+            if (startDate > toDate.Value.Date)
+                return BadRequest(new { message = "From date must not be after to date." });
+            var endDateExclusive = toDate.Value.Date.AddDays(1);
+
+            page = Math.Max(1, page);
+            pageSize = Math.Clamp(pageSize, 1, 100);
+
+            var query = from bill in _context.FwBills.AsNoTracking()
+                        join customer in _context.FwMasterCustomers.AsNoTracking()
+                            on bill.CustomerId equals customer.CustomerId
+                        where bill.CreatedDate >= startDate && bill.CreatedDate < endDateExclusive
+                        select new { bill, customer };
+
+            if (customerType is > 0)
+                query = query.Where(row => row.bill.CustomerType == customerType.Value);
+
+            var total = await query.CountAsync(cancellationToken);
+            var totalBillAmount = await query.SumAsync(row => row.bill.TotalBillAmount ?? 0m, cancellationToken);
+            var totalPages = Math.Max(1, (int)Math.Ceiling(total / (double)pageSize));
+            page = Math.Min(page, totalPages);
+
+            var data = await query
+                .OrderByDescending(row => row.bill.CreatedDate)
+                .ThenByDescending(row => row.bill.BillId)
+                .Skip((page - 1) * pageSize)
+                .Take(pageSize)
+                .Select(row => new StockTrendRowDto
+                {
+                    SlNo = (page - 1) * pageSize + 1,
+                    BillNo = row.bill.BillNo ?? string.Empty,
+                    CustomerName = row.customer.Name ?? string.Empty,
+                    BillDate = row.bill.CreatedDate,
+                    TotalBillAmount = row.bill.TotalBillAmount ?? 0m
+                })
+                .ToListAsync(cancellationToken);
+
+            for (var index = 0; index < data.Count; index++)
+                data[index].SlNo += index;
+
+            return Json(new StockTrendResponseDto
+            {
+                Data = data,
+                Page = page,
+                TotalPages = totalPages,
+                Total = total,
+                TotalBillAmount = totalBillAmount
+            });
+        }
+
+        [HttpGet]
+        public IActionResult HsnReport()
+        {
+            LoadMenusFromSession();
+            return View();
+        }
+
+        [HttpGet]
+        public async Task<IActionResult> GetHsnReport(
+            DateTime? fromDate,
+            DateTime? toDate,
+            CancellationToken cancellationToken = default)
+        {
+            if (!fromDate.HasValue || !toDate.HasValue)
+                return BadRequest(new { message = "Select both a from date and a to date." });
+
+            var startDate = fromDate.Value.Date;
+            var endDate = toDate.Value.Date;
+            if (startDate > endDate)
+                return BadRequest(new { message = "From date must not be after to date." });
+
+            try
+            {
+                var (shopName, rows) = await LoadHsnReportDataAsync(startDate, endDate, cancellationToken);
+                var grandTotal = rows.Sum(r => r.InvoicePrice);
+
+                return Json(new HsnReportResponseDto
+                {
+                    ShopName = shopName,
+                    FromDate = startDate,
+                    ToDate = endDate,
+                    Data = rows,
+                    TotalInvoicePrice = grandTotal
+                });
+            }
+            catch (Exception ex)
+            {
+                var userId = User?.FindFirst("UserId")?.Value ?? User?.Identity?.Name ?? "Unknown";
+                await _errorLogService.LogErrorAsync(
+                    userId,
+                    "ReportsController.GetHsnReport",
+                    $"FromDate={startDate:yyyy-MM-dd}, ToDate={endDate:yyyy-MM-dd}",
+                    ex);
+                return StatusCode(500, new { message = "Unable to load HSN report data." });
+            }
+        }
+
+        [HttpGet]
+        public async Task<IActionResult> PreviewHsnReportPdf(
+            DateTime? fromDate,
+            DateTime? toDate,
+            CancellationToken cancellationToken = default)
+        {
+            if (!fromDate.HasValue || !toDate.HasValue)
+                return BadRequest("Select both a from date and a to date.");
+
+            var startDate = fromDate.Value.Date;
+            var endDate = toDate.Value.Date;
+            if (startDate > endDate)
+                return BadRequest("From date must not be after to date.");
+
+            try
+            {
+                var (shopName, rows) = await LoadHsnReportDataAsync(startDate, endDate, cancellationToken);
+                var groups = rows
+                    .GroupBy(r => r.HsnCode)
+                    .Select(g => new HsnReportGroupDto
+                    {
+                        HsnCode = g.Key,
+                        Items = g.ToList(),
+                        HsnTotal = g.Sum(x => x.InvoicePrice)
+                    })
+                    .ToList();
+
+                var pdfModel = new HsnReportPdfModel
+                {
+                    ShopName = shopName,
+                    FromDate = startDate,
+                    ToDate = endDate,
+                    PrintDate = DateTime.Today,
+                    Groups = groups,
+                    GrandTotal = rows.Sum(r => r.InvoicePrice)
+                };
+
+                var bytes = _hsnReportPdfService.GeneratePdf(pdfModel);
+                return File(bytes, "application/pdf", fileDownloadName: null);
+            }
+            catch (Exception ex)
+            {
+                var userId = User?.FindFirst("UserId")?.Value ?? User?.Identity?.Name ?? "Unknown";
+                await _errorLogService.LogErrorAsync(
+                    userId,
+                    "ReportsController.PreviewHsnReportPdf",
+                    $"FromDate={startDate:yyyy-MM-dd}, ToDate={endDate:yyyy-MM-dd}",
+                    ex);
+                return StatusCode(500);
+            }
+        }
+
+        private async Task<(string ShopName, List<HsnReportRowDto> Rows)> LoadHsnReportDataAsync(
+            DateTime startDate,
+            DateTime endDate,
+            CancellationToken cancellationToken)
+        {
+            var shop = await _context.FwShopDetails
+                .AsNoTracking()
+                .FirstOrDefaultAsync(cancellationToken);
+            var shopName = shop?.ShopName ?? string.Empty;
+
+            var spRows = await _context.HsnReportRows
+                .FromSqlRaw("EXEC dbo.GET_RPT_HSN @FromDate = {0}, @ToDate = {1}", startDate, endDate)
+                .AsNoTracking()
+                .ToListAsync(cancellationToken);
+
+            var rows = spRows
+                .Select(r => new HsnReportRowDto
+                {
+                    HsnCode = (r.HSNCode ?? string.Empty).Trim(),
+                    TypeName = (r.TypeName ?? string.Empty).Trim(),
+                    Quantity = r.Quantity ?? 0,
+                    InvoicePrice = r.InvoicePrice ?? 0m
+                })
+                .OrderBy(r => r.HsnCode, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(r => r.TypeName, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            return (shopName, rows);
+        }
+
+        [HttpGet]
+        public async Task<IActionResult> CustomerDetails(CancellationToken cancellationToken = default)
+        {
+            LoadMenusFromSession();
+            ViewBag.CustomerTypes = await _context.FwMasterCustomerTypes
+                .AsNoTracking()
+                .Where(type => type.IsActive == true)
+                .OrderBy(type => type.TypeId)
+                .Select(type => new StockTrendCustomerTypeDto
+                {
+                    TypeId = type.TypeId,
+                    CustomerTypeName = type.CustTypeName
+                })
+                .ToListAsync(cancellationToken);
+            return View();
+        }
+
+        [HttpGet]
+        public async Task<IActionResult> GetCustomerDetails(
+            string? name,
+            string? mobile,
+            int? customerType,
+            CancellationToken cancellationToken = default)
+        {
+            try
+            {
+                var rows = new List<CustomerDetailsRowDto>();
+                var conn = _context.Database.GetDbConnection();
+                var wasOpen = conn.State == ConnectionState.Open;
+                if (!wasOpen)
+                    await _context.Database.OpenConnectionAsync(cancellationToken);
+
+                try
+                {
+                    await using var cmd = conn.CreateCommand();
+                    cmd.CommandText = "dbo.USP_GET_Customers";
+                    cmd.CommandType = CommandType.StoredProcedure;
+
+                    await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+                    while (await reader.ReadAsync(cancellationToken))
+                    {
+                        rows.Add(new CustomerDetailsRowDto
+                        {
+                            SlNo = reader["SlNo"] == DBNull.Value ? 0 : Convert.ToInt64(reader["SlNo"]),
+                            CustomerName = reader["CustomerName"]?.ToString()?.Trim() ?? string.Empty,
+                            Address = reader["Address"]?.ToString()?.Trim() ?? string.Empty,
+                            Mobile = reader["Mobile"] == DBNull.Value ? string.Empty : reader["Mobile"].ToString()?.Trim() ?? string.Empty,
+                            CustomerType = reader["CustomerType"]?.ToString()?.Trim() ?? string.Empty,
+                            CustomerTypeId = reader["CustomerTypeId"] == DBNull.Value ? 0 : Convert.ToInt32(reader["CustomerTypeId"])
+                        });
+                    }
+                }
+                finally
+                {
+                    if (!wasOpen)
+                        await _context.Database.CloseConnectionAsync();
+                }
+
+                IEnumerable<CustomerDetailsRowDto> filtered = rows;
+                if (!string.IsNullOrWhiteSpace(name))
+                {
+                    var nameFilter = name.Trim();
+                    filtered = filtered.Where(r => r.CustomerName.Contains(nameFilter, StringComparison.OrdinalIgnoreCase));
+                }
+                if (!string.IsNullOrWhiteSpace(mobile))
+                {
+                    var mobileFilter = mobile.Trim();
+                    filtered = filtered.Where(r => r.Mobile.Contains(mobileFilter, StringComparison.OrdinalIgnoreCase));
+                }
+                if (customerType is > 0)
+                {
+                    filtered = filtered.Where(r => r.CustomerTypeId == customerType.Value);
+                }
+
+                var result = filtered.ToList();
+                for (var i = 0; i < result.Count; i++)
+                    result[i].SlNo = i + 1;
+
+                return Json(result);
+            }
+            catch (Exception ex)
+            {
+                var userId = User?.FindFirst("UserId")?.Value ?? User?.Identity?.Name ?? "Unknown";
+                await _errorLogService.LogErrorAsync(
+                    userId,
+                    "ReportsController.GetCustomerDetails",
+                    $"Name={name}, Mobile={mobile}, CustomerType={customerType}",
+                    ex);
+                return StatusCode(500, new { message = "Unable to load customer details." });
+            }
+        }
+
+        [HttpGet]
+        public IActionResult TaxAmountReport()
+        {
+            LoadMenusFromSession();
+            return View();
+        }
+
+        [HttpGet]
+        public async Task<IActionResult> GetTaxAmountReport(
+            DateTime? fromDate,
+            DateTime? toDate,
+            CancellationToken cancellationToken = default)
+        {
+            if (!fromDate.HasValue || !toDate.HasValue)
+                return BadRequest(new { message = "Select both a from date and a to date." });
+
+            var startDate = fromDate.Value.Date;
+            var endDate = toDate.Value.Date;
+            if (startDate > endDate)
+                return BadRequest(new { message = "From date must not be after to date." });
+
+            try
+            {
+                var (shopName, rows) = await LoadTaxAmountReportDataAsync(startDate, endDate, cancellationToken);
+
+                return Json(new TaxAmountReportResponseDto
+                {
+                    ShopName = shopName,
+                    Data = rows,
+                    TotalTaxableAmount = rows.Sum(r => r.TaxableAmount),
+                    TotalCgst = rows.Sum(r => r.Cgst),
+                    TotalSgst = rows.Sum(r => r.Sgst),
+                    TotalIgst = rows.Sum(r => r.Igst),
+                    GrandTotal = rows.Sum(r => r.Total)
+                });
+            }
+            catch (Exception ex)
+            {
+                var userId = User?.FindFirst("UserId")?.Value ?? User?.Identity?.Name ?? "Unknown";
+                await _errorLogService.LogErrorAsync(
+                    userId,
+                    "ReportsController.GetTaxAmountReport",
+                    $"FromDate={startDate:yyyy-MM-dd}, ToDate={endDate:yyyy-MM-dd}",
+                    ex);
+                return StatusCode(500, new { message = "Unable to load tax amount report." });
+            }
+        }
+
+        [HttpGet]
+        public async Task<IActionResult> PreviewTaxAmountReportPdf(
+            DateTime? fromDate,
+            DateTime? toDate,
+            CancellationToken cancellationToken = default)
+        {
+            if (!fromDate.HasValue || !toDate.HasValue)
+                return BadRequest("Select both a from date and a to date.");
+
+            var startDate = fromDate.Value.Date;
+            var endDate = toDate.Value.Date;
+            if (startDate > endDate)
+                return BadRequest("From date must not be after to date.");
+
+            try
+            {
+                var (shopName, rows) = await LoadTaxAmountReportDataAsync(startDate, endDate, cancellationToken);
+                var groups = rows
+                    .GroupBy(r => new { r.BillId, r.BillNo, r.CreatedDate, r.Name, r.CustGstin })
+                    .Select(g => new TaxAmountReportGroupDto
+                    {
+                        BillId = g.Key.BillId,
+                        BillNo = g.Key.BillNo,
+                        CreatedDate = g.Key.CreatedDate,
+                        Name = g.Key.Name,
+                        CustGstin = g.Key.CustGstin,
+                        Rows = g.ToList()
+                    })
+                    .ToList();
+
+                var pdfModel = new TaxAmountReportPdfModel
+                {
+                    ShopName = shopName,
+                    FromDate = startDate,
+                    ToDate = endDate,
+                    PrintDate = DateTime.Today,
+                    Groups = groups,
+                    TotalTaxableAmount = rows.Sum(r => r.TaxableAmount),
+                    TotalCgst = rows.Sum(r => r.Cgst),
+                    TotalSgst = rows.Sum(r => r.Sgst),
+                    TotalIgst = rows.Sum(r => r.Igst),
+                    GrandTotal = rows.Sum(r => r.Total)
+                };
+
+                var bytes = _taxAmountReportPdfService.GeneratePdf(pdfModel);
+                return File(bytes, "application/pdf", fileDownloadName: null);
+            }
+            catch (Exception ex)
+            {
+                var userId = User?.FindFirst("UserId")?.Value ?? User?.Identity?.Name ?? "Unknown";
+                await _errorLogService.LogErrorAsync(
+                    userId,
+                    "ReportsController.PreviewTaxAmountReportPdf",
+                    $"FromDate={startDate:yyyy-MM-dd}, ToDate={endDate:yyyy-MM-dd}",
+                    ex);
+                return StatusCode(500);
+            }
+        }
+
+        private async Task<(string ShopName, List<TaxAmountReportRowDto> Rows)> LoadTaxAmountReportDataAsync(
+            DateTime startDate,
+            DateTime endDate,
+            CancellationToken cancellationToken)
+        {
+            var shop = await _context.FwShopDetails
+                .AsNoTracking()
+                .FirstOrDefaultAsync(cancellationToken);
+            var shopName = shop?.ShopName ?? string.Empty;
+
+            var spRows = await _context.TaxAmountReportRows
+                .FromSqlRaw("EXEC dbo.USP_GET_TAX_AMOUNT @FromDate = {0}, @ToDate = {1}", startDate, endDate)
+                .AsNoTracking()
+                .ToListAsync(cancellationToken);
+
+            var rows = spRows
+                .Select(r => new TaxAmountReportRowDto
+                {
+                    BillId = r.BillId,
+                    BillNo = (r.BillNo ?? string.Empty).Trim(),
+                    CreatedDate = r.CreatedDate,
+                    Name = (r.Name ?? string.Empty).Trim(),
+                    CustGstin = (r.CustGSTIN ?? string.Empty).Trim(),
+                    Gst = r.GST,
+                    TaxableAmount = r.TaxableAmount ?? 0m,
+                    Cgst = r.CGST ?? 0m,
+                    Sgst = r.SGST ?? 0m,
+                    Igst = r.IGST ?? 0m,
+                    Total = r.Total ?? 0m
+                })
+                .OrderBy(r => r.BillNo, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(r => r.Gst ?? 0m)
+                .ToList();
+
+            return (shopName, rows);
         }
 
         [HttpPost]
