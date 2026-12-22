@@ -46,9 +46,9 @@ builder.Services.AddScoped<WebApp.Services.Pdf.InvoiceInStatePdfService>();
 builder.Services.AddScoped<WebApp.Services.Pdf.InvoiceOutOfStatePdfService>();
 builder.Services.AddScoped<WebApp.Services.Pdf.HsnReportPdfService>();
 builder.Services.AddScoped<WebApp.Services.Pdf.TaxAmountReportPdfService>();
+builder.Services.AddScoped<WebApp.Services.Pdf.DispatchedReportPdfService>();
 // Register router/facade as the single IPdfService implementation
 builder.Services.AddScoped<WebApp.Services.Pdf.IPdfService, WebApp.Services.Pdf.PdfServiceRouter>();
-// Removed transitional renderer factory and renderer registrations - using PdfServiceRouter facade instead
 
 // Add authentication with cookie scheme
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)

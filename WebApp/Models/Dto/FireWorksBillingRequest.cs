@@ -43,6 +43,7 @@ namespace WebApp.Models.Dto
         public int? CustomerId { get; set; }
         public int CustomerType { get; set; } = 1;
         public bool IsEstimate { get; set; } = true;
+        public bool IsComplimentary { get; set; }
         public string? Name { get; set; }
         public long? MobileNo { get; set; }
         // Optional second mobile (whatsapp) number

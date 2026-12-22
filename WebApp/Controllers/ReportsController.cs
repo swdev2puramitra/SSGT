@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using System.Data;
 using System.Security.Claims;
+using WebApp.Helpers;
 using WebApp.Models;
 using WebApp.Services;
 using WebApp.Services.Pdf;
@@ -16,18 +17,21 @@ namespace WebApp.Controllers
         private readonly IErrorLogService _errorLogService;
         private readonly HsnReportPdfService _hsnReportPdfService;
         private readonly TaxAmountReportPdfService _taxAmountReportPdfService;
+        private readonly DispatchedReportPdfService _dispatchedReportPdfService;
 
         public ReportsController(
             SsgtContext context,
             IMenuService menuService,
             IErrorLogService errorLogService,
             HsnReportPdfService hsnReportPdfService,
-            TaxAmountReportPdfService taxAmountReportPdfService)
+            TaxAmountReportPdfService taxAmountReportPdfService,
+            DispatchedReportPdfService dispatchedReportPdfService)
         {
             _context = context;
             _errorLogService = errorLogService;
             _hsnReportPdfService = hsnReportPdfService;
             _taxAmountReportPdfService = taxAmountReportPdfService;
+            _dispatchedReportPdfService = dispatchedReportPdfService;
         }
 
         [HttpGet]
@@ -327,6 +331,106 @@ namespace WebApp.Controllers
                     $"Name={name}, Mobile={mobile}, CustomerType={customerType}",
                     ex);
                 return StatusCode(500, new { message = "Unable to load customer details." });
+            }
+        }
+
+        [HttpGet]
+        public async Task<IActionResult> PreviewDispatchedReportPdf(
+            long billId,
+            string? invoiceNo = null,
+            CancellationToken cancellationToken = default)
+        {
+            if (billId <= 0)
+                return BadRequest("Invalid bill ID.");
+
+            try
+            {
+                var bill = await _context.FwBills
+                    .AsNoTracking()
+                    .Where(b => b.BillId == billId)
+                    .Select(b => new { b.BillId, b.BillNo, b.CustomerId })
+                    .FirstOrDefaultAsync(cancellationToken);
+                if (bill == null)
+                    return NotFound("Bill not found.");
+
+                var historyRows = await _context.FwPackingHistories
+                    .AsNoTracking()
+                    .Where(ph => ph.BillId == billId && ph.QuantityPacked > 0)
+                    .Select(ph => new
+                    {
+                        ph.ItemId,
+                        ItemName = ph.Item != null ? ph.Item.ItemName : string.Empty,
+                        GodownName = ph.Godown != null ? ph.Godown.GodownDescription : string.Empty,
+                        ph.QuantityPacked,
+                        DispatchedUserName = ph.PackedByUser != null && ph.PackedByUser.UserName != null
+                            ? ph.PackedByUser.UserName
+                            : "Unknown",
+                        ph.PackedDateTime
+                    })
+                    .OrderBy(ph => ph.GodownName)
+                    .ThenBy(ph => ph.ItemName)
+                    .ThenBy(ph => ph.PackedDateTime)
+                    .ToListAsync(cancellationToken);
+
+                if (historyRows.Count == 0)
+                    return NotFound("No dispatched items found for this bill.");
+
+                var customer = await _context.FwMasterCustomers
+                    .AsNoTracking()
+                    .Where(c => c.CustomerId == bill.CustomerId)
+                    .Select(c => new { c.Name, c.CustAddress })
+                    .FirstOrDefaultAsync(cancellationToken);
+
+                var resolvedInvoiceNo = !string.IsNullOrWhiteSpace(invoiceNo)
+                    ? invoiceNo.Trim()
+                    : await _context.FwInvoices
+                        .AsNoTracking()
+                        .Where(inv => inv.BillId == billId && inv.CancelledDate == null)
+                        .OrderByDescending(inv => inv.CreatedDate)
+                        .Select(inv => inv.InvoiceNo)
+                        .FirstOrDefaultAsync(cancellationToken) ?? bill.BillNo ?? string.Empty;
+
+                var shop = await _context.FwShopDetails
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(cancellationToken);
+
+                var groups = historyRows
+                    .GroupBy(r => string.IsNullOrWhiteSpace(r.GodownName) ? "Unknown Godown" : r.GodownName.Trim())
+                    .Select(g => new DispatchedReportGodownGroupDto
+                    {
+                        GodownName = g.Key,
+                        Items = g.Select(r => new DispatchedReportItemDto
+                        {
+                            ItemName = (r.ItemName ?? string.Empty).Trim(),
+                            QuantityInDetail = ItemTypeDescriptionHelper.GetItemTypewiseDescription(_context, r.ItemId, r.QuantityPacked),
+                            DispatchedUserName = r.DispatchedUserName,
+                            DispatchDateTime = r.PackedDateTime
+                        }).ToList()
+                    })
+                    .ToList();
+
+                var pdfModel = new DispatchedReportPdfModel
+                {
+                    ShopName = shop?.ShopName ?? string.Empty,
+                    InvoiceNo = resolvedInvoiceNo,
+                    CustomerName = customer?.Name?.Trim() ?? string.Empty,
+                    CustomerAddress = customer?.CustAddress?.Trim() ?? string.Empty,
+                    PrintDate = DateTime.Today,
+                    Groups = groups
+                };
+
+                var bytes = _dispatchedReportPdfService.GeneratePdf(pdfModel);
+                return File(bytes, "application/pdf", fileDownloadName: null);
+            }
+            catch (Exception ex)
+            {
+                var userId = User?.FindFirst("UserId")?.Value ?? User?.Identity?.Name ?? "Unknown";
+                await _errorLogService.LogErrorAsync(
+                    userId,
+                    "ReportsController.PreviewDispatchedReportPdf",
+                    $"BillId={billId}, InvoiceNo={invoiceNo}",
+                    ex);
+                return StatusCode(500);
             }
         }
 
@@ -707,9 +811,24 @@ namespace WebApp.Controllers
                     .FromSqlRaw("EXEC USP_GetBillGodownWiseAllocation @BillId = {0}", request.BillId)
                     .AsNoTracking()
                     .ToListAsync();
-                var billItems = await _context.FwBillsItems
-                    .Where(x => x.BillId == request.BillId)
-                    .ToDictionaryAsync(x => x.ItemId, x => x.Quantity);
+                Dictionary<int, int> billItems;
+                var isInvoice = string.Equals(bill.IsEstimateInvoice, "I", StringComparison.OrdinalIgnoreCase);
+                if (isInvoice)
+                {
+                    billItems = await (
+                        from inv in _context.FwInvoices.AsNoTracking()
+                        join ii in _context.FwInvoiceItems.AsNoTracking() on inv.InvoiceId equals ii.InvoiceId
+                        where inv.BillId == request.BillId && inv.CancelledDate == null
+                        group ii by ii.ItemId into g
+                        select new { ItemId = g.Key, Quantity = g.Sum(x => x.Quantity) }
+                    ).ToDictionaryAsync(x => x.ItemId, x => x.Quantity);
+                }
+                else
+                {
+                    billItems = await _context.FwBillsItems
+                        .Where(x => x.BillId == request.BillId)
+                        .ToDictionaryAsync(x => x.ItemId, x => x.Quantity);
+                }
                 var existingHistory = await _context.FwPackingHistories
                     .Where(x => x.BillId == request.BillId)
                     .ToListAsync();
@@ -780,8 +899,11 @@ namespace WebApp.Controllers
                     .GroupBy(x => x.ItemId)
                     .Select(g => new { ItemId = g.Key, Quantity = g.Sum(x => x.QuantityPacked) })
                     .ToDictionaryAsync(x => x.ItemId, x => x.Quantity);
-                foreach (var billItem in await _context.FwBillsItems.Where(x => x.BillId == request.BillId).ToListAsync())
-                    billItem.IsPacked = finalHistory.TryGetValue(billItem.ItemId, out var quantity) && quantity >= billItem.Quantity;
+                if (!isInvoice)
+                {
+                    foreach (var billItem in await _context.FwBillsItems.Where(x => x.BillId == request.BillId).ToListAsync())
+                        billItem.IsPacked = finalHistory.TryGetValue(billItem.ItemId, out var quantity) && quantity >= billItem.Quantity;
+                }
 
                 bill.DispatchStatus = billItems.All(x => finalHistory.TryGetValue(x.Key, out var quantity) && quantity >= x.Value) ? "C" : "P";
                 await _context.SaveChangesAsync();

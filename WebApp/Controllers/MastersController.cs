@@ -1754,43 +1754,49 @@ public sealed class MastersController : BaseController
         page = Math.Max(1, page);
         pageSize = Math.Clamp(pageSize, 1, 100);
 
-        var query = from stock in _context.FwStocks.AsNoTracking()
-                    select new StockListRowDto
-                    {
-                        StockId = stock.StockId,
-                        StockFrom = stock.StockFrom,
-                        Godown = stock.Godown.GodownDescription,
-                        // Stock entries created within the same minute represent the same
-                        // received time for the list; ignore seconds and milliseconds so
-                        // they can be collapsed by Distinct below.
-                        ReceivedDate = stock.CreatedDate
-                            .AddSeconds(-stock.CreatedDate.Second)
-                            .AddMilliseconds(-stock.CreatedDate.Millisecond),
-                        GodownId = stock.GodownId,
-                        InvoiceNo = stock.InvoiceNo,
-                        ArrivalDate = stock.ArrivalDt,
-                        Comments = stock.Comments
-                    };
-
-        query = query.Distinct();
+        var stocks = _context.FwStocks.AsNoTracking();
 
         if (!string.IsNullOrWhiteSpace(stockFrom))
         {
             var value = stockFrom.Trim();
-            query = query.Where(row => row.StockFrom != null && row.StockFrom.Contains(value));
+            stocks = stocks.Where(stock => stock.StockFrom != null && stock.StockFrom.Contains(value));
         }
 
         if (!string.IsNullOrWhiteSpace(invoiceNo))
         {
             var value = invoiceNo.Trim();
-            query = query.Where(row => row.InvoiceNo != null && row.InvoiceNo.Contains(value));
+            stocks = stocks.Where(stock => stock.InvoiceNo != null && stock.InvoiceNo.Contains(value));
         }
 
         if (itemId is > 0)
         {
-            query = query.Where(row => _context.FwStocks.Any(stock =>
-                stock.StockId == row.StockId && stock.ItemId == itemId.Value));
+            stocks = stocks.Where(stock => _context.FwStocks.Any(match =>
+                match.StockId == stock.StockId && match.ItemId == itemId.Value));
         }
+
+        var query = from stock in stocks
+                    group stock by new
+                    {
+                        stock.StockId,
+                        stock.StockFrom,
+                        stock.GodownId,
+                        Godown = stock.Godown.GodownDescription,
+                        stock.InvoiceNo,
+                        stock.ArrivalDt,
+                        stock.Comments
+                    }
+                    into grouped
+                    select new StockListRowDto
+                    {
+                        StockId = grouped.Key.StockId,
+                        StockFrom = grouped.Key.StockFrom,
+                        Godown = grouped.Key.Godown,
+                        ReceivedDate = grouped.Min(stock => stock.CreatedDate),
+                        GodownId = grouped.Key.GodownId,
+                        InvoiceNo = grouped.Key.InvoiceNo,
+                        ArrivalDate = grouped.Key.ArrivalDt,
+                        Comments = grouped.Key.Comments
+                    };
 
         var total = await query.CountAsync(cancellationToken);
         var rows = await query
@@ -2738,30 +2744,6 @@ public sealed class MastersController : BaseController
         {
             if (conn.State == ConnectionState.Open) conn.Close();
         }
-    }
-
-    private static string FormatStockPosition(
-        int quantity,
-        IReadOnlyList<InventoryConversionDescriptionRow> conversions)
-    {
-        if (quantity <= 0 || conversions.Count == 0)
-        {
-            return string.Empty;
-        }
-
-        var balance = quantity;
-        var parts = new List<string>(conversions.Count);
-        foreach (var conversion in conversions.OrderBy(row => row.ItemOrder))
-        {
-            var quantityPerType = conversion.QtyPerType.GetValueOrDefault();
-            var divisor = quantityPerType == 0 ? 1 : quantityPerType;
-            var convertedQuantity = balance / divisor;
-            balance %= divisor;
-            // Match legacy formatting (e.g., "Case's", "Box's") including apostrophe
-            parts.Add($"{convertedQuantity} {conversion.TypeName}'s");
-        }
-
-        return string.Join(" ", parts);
     }
 
     private sealed record InventoryConversionDescriptionRow(

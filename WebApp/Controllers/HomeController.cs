@@ -335,10 +335,10 @@ namespace WebApp.Controllers
 
                     await _context.Database.ExecuteSqlInterpolatedAsync($@"
                         INSERT INTO dbo.FW_Bills_Backup
-                        (BillId, BillNo, CustomerId, CustomerType, IsEstimateInvoice, BillAmount, DiscountPerItem, DiscountPercentage,
+                        (BillId, BillNo, CustomerId, CustomerType, IsEstimateInvoice, IsComplimentary, BillAmount, DiscountPerItem, DiscountPercentage,
                          IsInState, CustGSTIN, TotalBillAmount, AmountPaid, BalanceAmount, CreatedBy, CreatedDate, ModifiedBy, ModifiedDate,
                          AddlDisc, FinalAmount, IsVerified, AddDesc, VerifiedBy, VerifiedDate, DispatchStatus, RemovedDate)
-                        SELECT BillId, BillNo, CustomerId, CustomerType, IsEstimateInvoice, BillAmount, DiscountPerItem, DiscountPercentage,
+                        SELECT BillId, BillNo, CustomerId, CustomerType, IsEstimateInvoice, IsComplimentary, BillAmount, DiscountPerItem, DiscountPercentage,
                                IsInState, CustGSTIN, TotalBillAmount, AmountPaid, BalanceAmount, CreatedBy, CreatedDate, ModifiedBy, ModifiedDate,
                                AddlDisc, FinalAmount, IsVerified, AddDesc, VerifiedBy, VerifiedDate, DispatchStatus, {removedAt}
                         FROM dbo.FW_Bills WHERE BillId = {bill.BillId};", cancellationToken);

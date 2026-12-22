@@ -18,12 +18,6 @@ namespace WebApp.Services.Pdf
             QuestPDF.Settings.License = QuestPDF.Infrastructure.LicenseType.Community;
         }
 
-        // Use shared helper for image preparation
-        private string PrepareImage(string sourcePath, int targetWidth = 800, int targetHeight = 800)
-        {
-            return PdfServiceShared.PrepareImage(sourcePath, targetWidth, targetHeight);
-        }
-
         public async Task<byte[]> GeneratePdfAsync(PdfBillModel model, PdfTemplateType template)
         {
             var watermarkPath = PdfServiceShared.GetWatermarkPath(_env.WebRootPath ?? string.Empty);
@@ -81,7 +75,7 @@ namespace WebApp.Services.Pdf
                                 if (System.IO.File.Exists(logoPath))
                                 {
                                     // keep prepared image small so it fits header column even when available width is slightly reduced
-                                    var safeLogo = PrepareImage(logoPath, 76, 60);
+                                    var safeLogo = PdfServiceShared.PrepareImage(logoPath, 76, 60);
                                     col.Item().Width(76).Height(60).AlignMiddle().AlignLeft().Image(safeLogo);
                                 }
                             });
@@ -113,7 +107,7 @@ namespace WebApp.Services.Pdf
                             var stampPath = System.IO.Path.Combine(_env.WebRootPath ?? string.Empty, "images", "stamp.png");
                             if (System.IO.File.Exists(stampPath))
                             {
-                                var safeStamp = PrepareImage(stampPath, 76, 60);
+                                var safeStamp = PdfServiceShared.PrepareImage(stampPath, 76, 60);
                                 col.Item().PaddingTop(6).AlignRight().Width(76).Height(60).Image(safeStamp);
                             }
                         });

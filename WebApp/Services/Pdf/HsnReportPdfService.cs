@@ -27,7 +27,7 @@ namespace WebApp.Services.Pdf
                 {
                     page.Size(PageSizes.A4);
                     page.Margin(24);
-                    page.DefaultTextStyle(x => x.FontSize(10).FontFamily(Fonts.Arial));
+                    page.DefaultTextStyle(x => x.FontSize(10));
 
                     page.Header().Column(header =>
                     {

@@ -97,6 +97,10 @@
                                 <label class="form-check-inline mr-3"><input class="form-check-input" type="radio" name="isEstimate" id="estimateRadio" value="estimate" checked /> Estimate</label>
                                 <label class="form-check-inline"><input class="form-check-input" type="radio" name="isEstimate" id="invoiceRadio" value="invoice" /> Invoice</label>
                             </div>
+                            <div class="form-check mt-1" id="complimentaryWrap">
+                                <input class="form-check-input" type="checkbox" id="isComplimentary" />
+                                <label class="form-check-label" for="isComplimentary">Complimentary Estimate (Dispatch only, never invoiced)</label>
+                            </div>
                         </div>
                         <div class="col-md-3">
                             <div class="form-group">
@@ -236,6 +240,9 @@
     <script type="application/json" id="serverEditPayloadData">@Html.Raw(ViewBag.EditJson ?? "null")</script>
     <script>
         document.addEventListener('DOMContentLoaded', function() {
+            var isAdminUser = @((ViewBag.IsAdmin is bool adm && adm) ? "true" : "false");
+            var isEditMode = @((ViewBag.IsEditMode is bool edt && edt) ? "true" : "false");
+            var showPriceColumns = !isEditMode || isAdminUser;
             // initialize Tabulator for items
             var container = document.getElementById('itemsTable');
             // TabulatorHelper.createTabulator returns a Promise that resolves to the grid instance
@@ -256,7 +263,6 @@
                     { title: 'IGST', field: 'igst', visible: false },
                     // Tracing fields required for correct server-side mapping and PDF generation
                     { title: 'OriginalCost', field: 'originalCost', visible: false },
-                    { title: 'ChangedPrice', field: 'changedPrice', visible: false },
                     { title: 'IsPriceModified', field: 'isPriceModified', visible: false },
                     { title: 'DisplayPrice', field: 'displayPrice', visible: false },
                     { title: 'QtyPerType', field: 'qtyPerType', visible: false },
@@ -294,21 +300,24 @@
                                  cell.setValue(rowData.quantity || packedQuantity, true);
                                  return;
                              }
-                             // Keep legacy SellQty synchronized with the edited
-                             // quantity so it cannot overwrite the saved value.
-                             try { cell.getRow().update({ sellQty: editedQuantity }); } catch (e) { }
                              recalcTotals();
                              refreshItemDetail(cell.getRow());
                          }
                     },
                     {
                         title: 'Individual cost', field: 'itemPrice', width: 120, headerSort: false,
-                        editable: function(cell) { return !(cell.getRow().getData() || {}).isPacked; },
+                        visible: showPriceColumns,
+                        editable: function(cell) { return showPriceColumns && !(cell.getRow().getData() || {}).isPacked; },
                         editor: 'number', editorParams: { min: 0, step: 0.01 },
                         validator: function(cell, value) { return isFinite(Number(value)) && Number(value) >= 0; },
                         cellEdited: function(cell) {
-                            var itemPrice = Number(cell.getValue());
-                            cell.getRow().update({ changedPrice: itemPrice, isPriceModified: true });
+                            var itemPrice = Number(cell.getValue()) || 0;
+                            var rowData = cell.getRow().getData() || {};
+                            var originalCost = Number(rowData.originalCost || 0) || itemPrice;
+                            cell.getRow().update({
+                                itemCost: itemPrice,
+                                isPriceModified: Math.abs(itemPrice - originalCost) > 0.001
+                            });
                             recalcTotals();
                         },
                         formatter: function(cell) {
@@ -319,7 +328,7 @@
                         }, hozAlign: 'right'
                     },
                     {
-                        title: 'Total Cost', field: 'totalCost', mutator: function(value, data) {
+                        title: 'Total Cost', field: 'totalCost', visible: showPriceColumns, mutator: function(value, data) {
                             try {
                                  var total = Number(data.quantity || 0) * Number(data.itemPrice || 0);
                                 return total.toFixed(2);
@@ -477,14 +486,20 @@
                     try {
                         if (serverEditPayload && serverEditPayload.header) {
                             var hdrIsEstimate = !!serverEditPayload.header.isEstimate;
+                            var hdrIsComplimentary = !!serverEditPayload.header.isComplimentary;
                             var estimateEl = document.getElementById('estimateRadio');
                             var invoiceEl = document.getElementById('invoiceRadio');
+                            var compEl = document.getElementById('isComplimentary');
+                            if (compEl) {
+                                compEl.checked = hdrIsEstimate && hdrIsComplimentary;
+                                compEl.disabled = !hdrIsEstimate;
+                            }
                             if (hdrIsEstimate) {
                                 estimateEl.checked = true;
                                 invoiceEl.checked = false;
-                                // allow switching when this is an estimate
+                                // allow switching when this is an estimate unless marked complimentary
                                 estimateEl.disabled = false;
-                                invoiceEl.disabled = false;
+                                invoiceEl.disabled = hdrIsComplimentary;
                             } else {
                                 // this record is an invoice: select invoice and prevent switching back to estimate
                                 invoiceEl.checked = true;
@@ -532,8 +547,8 @@
                                             packedQuantity: Number(it.packedQuantity || 0) || 0,
                                             isPacked: !!it.isPacked || Number(it.packedQuantity || 0) >= Number(it.quantity || 0),
                                             qtyPerType: it.qtyPerType || 1,
-                                            itemPrice: (it.isPriceModified && it.changedPrice !== undefined && it.changedPrice !== null && Number(it.changedPrice) > 0) ? Number(it.changedPrice) : (it.itemPrice || it.originalCost || 0),
-                                            itemCost: (it.isPriceModified && it.changedPrice !== undefined && it.changedPrice !== null && Number(it.changedPrice) > 0) ? Number(it.changedPrice) : (it.itemPrice || it.originalCost || 0),
+                                            itemPrice: Number(it.itemPrice || it.originalCost || 0) || 0,
+                                            itemCost: Number(it.itemPrice || it.originalCost || 0) || 0,
                                             displayPrice: (it.itemPrice && it.qtyPerType) ? (it.itemPrice * it.qtyPerType) : (it.totalCost || 0),
                                             totalCost: it.totalCost || 0,
                                             // always store percentages in the row object; do not persist absolute tax amounts
@@ -544,12 +559,9 @@
                                             cgstPercent: cgstPercentRow || 0,
                                             sgstPercent: sgstPercentRow || 0,
                                             igstPercent: igstPercentRow || 0,
-                                            changedPrice: (it.changedPrice !== undefined && it.changedPrice !== null) ? Number(it.changedPrice) : null,
-                                            isPriceModified: (it.isPriceModified !== undefined && it.isPriceModified !== null)
-                                                ? !!it.isPriceModified
-                                                : (it.changedPrice !== undefined && it.changedPrice !== null),
-                                            sellType: it.sellType || null,
-                                            sellQty: it.sellQty || null,
+                                            isPriceModified: (it.originalCost !== undefined && it.originalCost !== null && Number(it.originalCost) > 0)
+                                                ? Math.abs((Number(it.itemPrice || 0) || 0) - Number(it.originalCost)) > 0.001
+                                                : !!it.isPriceModified,
                                             hsnCode: it.hsnCode || null,
                                             originalCost: (it.originalCost !== undefined && it.originalCost !== null && Number(it.originalCost) > 0) ? Number(it.originalCost) : null,
                                             // preserve additional admin fields so they survive edit/save cycles
@@ -753,23 +765,36 @@
             // Toggle invoice details fieldset based on radio
             function toggleInvoiceDetails() {
                 var isInvoice = document.getElementById('invoiceRadio').checked;
+                var compEl = document.getElementById('isComplimentary');
+                var compWrap = document.getElementById('complimentaryWrap');
+                var isComplimentary = !!(compEl && compEl.checked);
+                if (compWrap) {
+                    if (isInvoice) compWrap.classList.add('d-none');
+                    else compWrap.classList.remove('d-none');
+                }
                 var fs = document.getElementById('invoiceDetailsFieldset');
                 if (!fs) return;
                 if (isInvoice) fs.classList.remove('d-none');
                 else fs.classList.add('d-none');
-                // If editing an existing bill, restrict selection to invoice only
+                // If editing an existing bill, allow invoice only when not complimentary
                 try {
                     var billId = parseInt(document.getElementById('billId').value || '0');
 
                     if (billId > 0) {
-                        document.getElementById('invoiceRadio').disabled = false;
+                        document.getElementById('invoiceRadio').disabled = isComplimentary;
                         // If we have server payload and it hasn't been applied yet, apply it once
                         try {
                             if (typeof serverEditPayload !== 'undefined' && serverEditPayload && serverEditPayload.header && !serverEditPayloadApplied) {
                                 var hdrIsEstimate = !!serverEditPayload.header.isEstimate;
+                                var hdrIsComplimentary = !!serverEditPayload.header.isComplimentary;
+                                if (compEl) {
+                                    compEl.checked = hdrIsEstimate && hdrIsComplimentary;
+                                    compEl.disabled = !hdrIsEstimate;
+                                }
                                 if (hdrIsEstimate) {
                                     document.getElementById('estimateRadio').checked = true;
                                     document.getElementById('invoiceRadio').checked = false;
+                                    document.getElementById('invoiceRadio').disabled = hdrIsComplimentary;
                                     fs.classList.add('d-none');
                                 } else {
                                     document.getElementById('invoiceRadio').checked = true;
@@ -779,12 +804,20 @@
                                 serverEditPayloadApplied = true;
                             } else {
                                 // Do not override user's choice after initial application; ensure invoice details visibility matches current selection
-                                if (document.getElementById('invoiceRadio').checked) fs.classList.remove('d-none');
-                                else fs.classList.add('d-none');
+                                if (isComplimentary) {
+                                    document.getElementById('estimateRadio').checked = true;
+                                    document.getElementById('invoiceRadio').checked = false;
+                                    document.getElementById('invoiceRadio').disabled = true;
+                                    fs.classList.add('d-none');
+                                } else if (document.getElementById('invoiceRadio').checked) {
+                                    fs.classList.remove('d-none');
+                                } else {
+                                    fs.classList.add('d-none');
+                                }
                             }
                         } catch (e) { }
                     } else {
-                        // do not disable radios when creating new bill
+                        // do not enable invoice when creating new bill
                         try {
                             document.getElementById('invoiceRadio').checked = false;
                             document.getElementById('invoiceRadio').disabled = true;
@@ -796,7 +829,26 @@
             // initial state
             toggleInvoiceDetails();
             document.getElementById('estimateRadio').addEventListener('change', function() { toggleInvoiceDetails(); updateGenerateButton(); try { recalcTotals(); } catch (e) { } });
-            document.getElementById('invoiceRadio').addEventListener('change', function() { toggleInvoiceDetails(); updateGenerateButton(); try { recalcTotals(); } catch (e) { } });
+            document.getElementById('invoiceRadio').addEventListener('change', function() {
+                var compEl = document.getElementById('isComplimentary');
+                if (compEl && compEl.checked) {
+                    document.getElementById('estimateRadio').checked = true;
+                    document.getElementById('invoiceRadio').checked = false;
+                }
+                toggleInvoiceDetails(); updateGenerateButton(); try { recalcTotals(); } catch (e) { }
+            });
+            try {
+                var compChk = document.getElementById('isComplimentary');
+                if (compChk) {
+                    compChk.addEventListener('change', function() {
+                        if (compChk.checked) {
+                            document.getElementById('estimateRadio').checked = true;
+                            document.getElementById('invoiceRadio').checked = false;
+                        }
+                        toggleInvoiceDetails(); updateGenerateButton(); try { recalcTotals(); } catch (e) { }
+                    });
+                }
+            } catch (e) { }
 
             // when stateType changes (in/out) recalc taxes
             try {
@@ -1122,10 +1174,9 @@
                     // quantity and qtyPerType will be set after fetching type info (stored as base units)
                      quantity: 0,
                     qtyPerType: 1,
-                     itemPrice: price,
-                     sellType: itemTypeId,
-                     sellQty: qty,
-                     originalEntry: qty + ' ' + ($('#itemTypeSearch').val() || '') + "'s"
+                    itemPrice: price,
+                    itemCost: price,
+                    originalEntry: qty + ' ' + ($('#itemTypeSearch').val() || '') + "'s"
                 };
 
                 // First get type-to-base-quantity mapping so we can request stock description at lowest level
@@ -1184,21 +1235,11 @@
                         itm.igst = Number(igstRate || 0);
 
                         // OriginalCost should reflect server-known price (if available) per base unit; otherwise use itemPrice
-                        itm.originalCost = (serverBasePrice !== null && serverBasePrice !== undefined) ? serverBasePrice : itm.itemPrice;
+                        itm.itemCost = itm.itemPrice;
+                        itm.originalCost = (serverBasePrice !== null && serverBasePrice !== undefined && serverBasePrice > 0) ? serverBasePrice : itm.itemPrice;
 
-                        // detect price modification: only if serverOriginal exists compare user-entered display price with serverDisplayPrice
-                        try {
-                            var isModified = false;
-                            var changedPriceVal = null;
-                            if (userEnteredDisplayPrice !== null && serverDisplayPrice !== null && serverDisplayPrice !== undefined) {
-                                if (Math.abs(Number(userEnteredDisplayPrice) - Number(serverDisplayPrice || 0)) > 0.001) {
-                                    isModified = true;
-                                    changedPriceVal = (Number(userEnteredDisplayPrice) / (Number(itm.qtyPerType || 1)));
-                                }
-                            }
-                            itm.changedPrice = isModified ? (isFinite(changedPriceVal) ? changedPriceVal : Number(itm.itemPrice || 0)) : null;
-                            itm.isPriceModified = !!isModified;
-                        } catch (e) { itm.changedPrice = null; itm.isPriceModified = false; }
+                        // detect price modification by comparing final itemPrice with originalCost
+                        itm.isPriceModified = Math.abs(Number(itm.itemPrice || 0) - Number(itm.originalCost || 0)) > 0.001;
                         // capture tax rates if server provides them (percentages)
                         try { itm.cgst = (tp && (tp.cgst || tp.cgstRate)) ? Number(tp.cgst || tp.cgstRate) : 0; itm.sgst = (tp && (tp.sgst || tp.sgstRate)) ? Number(tp.sgst || tp.sgstRate) : 0; itm.igst = (tp && (tp.igst || tp.igstRate)) ? Number(tp.igst || tp.igstRate) : 0; } catch (e) { itm.cgst = itm.sgst = itm.igst = 0; }
                         // If item-level DTO had price/tax pre-stored from autocomplete selection, prefer those values if present
@@ -1324,7 +1365,7 @@
                                                     } catch (e) { alert('Packed items cannot be modified or merged.'); }
                                                     return;
                                                 }
-                                                other.update({ itemId: itm.itemId, itemCode: itm.itemCode, itemName: itm.itemName, itemTypeId: itm.itemTypeId, itemTypeName: itm.itemTypeName, qtyPerType: itm.qtyPerType, quantity: itm.quantity, itemPrice: itm.itemPrice, detailed: itm.detailed, cgst: itm.cgst || 0, sgst: itm.sgst || 0, igst: itm.igst || 0, displayPrice: itm.displayPrice || 0, originalCost: itm.originalCost || itm.itemPrice || 0, changedPrice: itm.changedPrice || null, isPriceModified: !!itm.isPriceModified, slNo: itm.slNo || null });
+                                                other.update({ itemId: itm.itemId, itemCode: itm.itemCode, itemName: itm.itemName, itemTypeId: itm.itemTypeId, itemTypeName: itm.itemTypeName, qtyPerType: itm.qtyPerType, quantity: itm.quantity, itemPrice: itm.itemPrice, itemCost: itm.itemPrice, detailed: itm.detailed, cgst: itm.cgst || 0, sgst: itm.sgst || 0, igst: itm.igst || 0, displayPrice: itm.displayPrice || 0, originalCost: itm.originalCost || itm.itemPrice || 0, isPriceModified: !!itm.isPriceModified, slNo: itm.slNo || null });
                                                 try {
                                                     var otc = other.getCell('totalCost'); if (otc && typeof otc.setValue === 'function') {
                                                         var displayQtyO = (Number(itm.quantity || 0) / Number(itm.qtyPerType || 1)) || 0;
@@ -1337,7 +1378,7 @@
                                             try { rowComp.delete(); } catch (e) { }
                                         } else {
                                             // update the editing row with new itm values (itm.itemPrice is base-unit)
-                                            rowComp.update({ itemId: itm.itemId, itemCode: itm.itemCode, itemName: itm.itemName, itemTypeId: itm.itemTypeId, itemTypeName: itm.itemTypeName, qtyPerType: itm.qtyPerType, quantity: itm.quantity, itemPrice: itm.itemPrice, detailed: itm.detailed, cgst: itm.cgst || 0, sgst: itm.sgst || 0, igst: itm.igst || 0, displayPrice: itm.displayPrice || 0, originalCost: itm.originalCost || itm.itemPrice || 0, changedPrice: itm.changedPrice || null, isPriceModified: !!itm.isPriceModified, slNo: itm.slNo || null });
+                                            rowComp.update({ itemId: itm.itemId, itemCode: itm.itemCode, itemName: itm.itemName, itemTypeId: itm.itemTypeId, itemTypeName: itm.itemTypeName, qtyPerType: itm.qtyPerType, quantity: itm.quantity, itemPrice: itm.itemPrice, itemCost: itm.itemPrice, detailed: itm.detailed, cgst: itm.cgst || 0, sgst: itm.sgst || 0, igst: itm.igst || 0, displayPrice: itm.displayPrice || 0, originalCost: itm.originalCost || itm.itemPrice || 0, isPriceModified: !!itm.isPriceModified, slNo: itm.slNo || null });
                                             try {
                                                 var tc = rowComp.getCell('totalCost'); if (tc && typeof tc.setValue === 'function') {
                                                     var displayQty = (Number(itm.quantity || 0) / Number(itm.qtyPerType || 1)) || 0;
@@ -1375,7 +1416,7 @@
                                     // ensure newly added row includes tracing fields
                                     try { itm.displayPrice = itm.displayPrice || (itm.itemPrice * itm.qtyPerType); } catch (e) { itm.displayPrice = itm.itemPrice * itm.qtyPerType; }
                                     try { itm.originalCost = itm.originalCost || itm.itemPrice; } catch (e) { itm.originalCost = itm.itemPrice; }
-                                    try { itm.changedPrice = itm.changedPrice || null; } catch (e) { itm.changedPrice = null; }
+                                    try { itm.itemCost = itm.itemPrice; } catch (e) { }
                                     try { itm.isPriceModified = !!itm.isPriceModified; } catch (e) { itm.isPriceModified = false; }
                                     try { itm.slNo = itm.slNo || ((tbl.getData() || []).length + 1); } catch (e) { itm.slNo = 0; }
                                     // use addRowAtTop helper so top-insertion and slNo handling remain consistent
@@ -1559,7 +1600,7 @@
                                     var pricePerTypeAfter = (Number(preservedPrice || 0) * qtyPer) || 0;
                                     var effectivePriceAfter = getEffectivePricePerType(pricePerTypeAfter);
                                     var totalCostAfter = (displayQtyAfter * effectivePriceAfter).toFixed(2);
-                                    found.update({ quantity: newQty, itemPrice: preservedPrice, totalCost: totalCostAfter, cgst: itm.cgst || 0, sgst: itm.sgst || 0, igst: itm.igst || 0, changedPrice: itm.changedPrice || null, isPriceModified: !!itm.isPriceModified });
+                                    found.update({ quantity: newQty, itemPrice: preservedPrice, itemCost: preservedPrice, totalCost: totalCostAfter, cgst: itm.cgst || 0, sgst: itm.sgst || 0, igst: itm.igst || 0, isPriceModified: !!itm.isPriceModified });
                                     try { var ftc = found.getCell('totalCost'); if (ftc && typeof ftc.setValue === 'function') ftc.setValue(totalCostAfter); } catch (e) { }
                                     recalcTotals();
                                     try { tbl.redraw(true); } catch (e) { }
@@ -1742,29 +1783,21 @@
                             rows = table.getData();
                     } catch (e) { rows = []; }
                     return rows.map(function(r) {
-                        // ItemPrice is the final price for bill (per base unit)
+                        // ItemPrice is the final price to customer (per base unit)
                         var itemPriceFinal = Number(r.itemPrice || 0) || 0;
-                        // OriginalCost: use r.originalCost if positive, else itemPrice per base unit
+                        // OriginalCost: use r.originalCost if positive, else final item price
                         var original = (r.originalCost !== undefined && r.originalCost !== null && Number(r.originalCost) > 0) ? Number(r.originalCost) : itemPriceFinal;
-                        // Preserve client-side price modification state for persistence.
-                        var changed = (r.changedPrice !== undefined && r.changedPrice !== null && Number(r.changedPrice) > 0) ? Number(r.changedPrice) : null;
-                        var isModifiedFlag = !!r.isPriceModified;
-                        if (isModifiedFlag && changed === null) changed = itemPriceFinal;
-                        if (!isModifiedFlag) changed = null;
-                        console.log('r', r);
+                        var isModifiedFlag = Math.abs(itemPriceFinal - original) > 0.001;
                         return {
                             SlNo: parseInt(r.slNo || 0),
                             ItemId: parseInt(r.itemId || 0),
                             ItemName: r.itemName || '',
                             ItemTypeId: r.itemTypeId || 0,
                             ItemPrice: itemPriceFinal,
-                             ItemCost: itemPriceFinal,
+                            ItemCost: itemPriceFinal,
                             Quantity: parseInt(r.quantity || 0) || 0,
-                             SellType: parseInt(r.sellType || r.itemTypeId || 0) || 0,
-                             SellQty: parseInt(r.sellQty || 0) || 0,
                             OriginalCost: original,
-                            ChangedPrice: changed,
-                            IsPriceModified: !!isModifiedFlag,
+                            IsPriceModified: isModifiedFlag,
                             TotalCost: Number(r.totalCost || 0) || 0,
                             // prefer sending percentages from client (cgst, sgst, igst stored as percent values on row)
                             CgstPercent: (!isEstimate && isInState) ? 9 : 0,
@@ -1796,6 +1829,7 @@
                         //CustomerId: customerIdToUse || 0,
                         CustomerType: parseInt(document.getElementById('customerType').value || '1'),
                         IsEstimate: isEstimate,
+                        IsComplimentary: isEstimate && !!(document.getElementById('isComplimentary') && document.getElementById('isComplimentary').checked),
                         Name: document.getElementById('customerName').value || '',
                         Address: document.getElementById('address').value || '',
                         CustomerGstin: document.getElementById('customerGstin') ? document.getElementById('customerGstin').value || '' : '',
@@ -1905,7 +1939,7 @@
                                 // re-enable customer type dropdown for next bill
                                 try { document.getElementById('customerType').disabled = false; document.getElementById('customerType').value = ''; } catch (e) { }
                                 // reset invoice selection to Estimate
-                                try { document.getElementById('estimateRadio').checked = true; document.getElementById('invoiceRadio').checked = false; toggleInvoiceDetails(); updateGenerateButton(); } catch (e) { }
+                                try { document.getElementById('estimateRadio').checked = true; document.getElementById('invoiceRadio').checked = false; var cc = document.getElementById('isComplimentary'); if (cc) { cc.checked = false; cc.disabled = false; } toggleInvoiceDetails(); updateGenerateButton(); } catch (e) { }
                                 try { document.getElementById('mobile').value = ''; } catch (e) { }
                                 try { document.getElementById('taxableAmount').value = ''; } catch (e) { }
                                 try { document.getElementById('totalBillAmount').value = '0'; } catch (e) { }
@@ -1954,7 +1988,7 @@
                 try { document.getElementById('amountPaid').value = '0'; document.getElementById('balanceAmount').value = '0'; } catch (e) { }
                 try { document.getElementById('cgst').value = '0'; document.getElementById('sgst').value = '0'; document.getElementById('igst').value = '0'; } catch (e) { }
                 try { document.getElementById('customerType').disabled = false; document.getElementById('customerType').value = ''; } catch (e) { }
-                try { document.getElementById('estimateRadio').checked = true; document.getElementById('invoiceRadio').checked = false; toggleInvoiceDetails(); updateGenerateButton(); } catch (e) { }
+                try { document.getElementById('estimateRadio').checked = true; document.getElementById('invoiceRadio').checked = false; var cc = document.getElementById('isComplimentary'); if (cc) { cc.checked = false; cc.disabled = false; } toggleInvoiceDetails(); updateGenerateButton(); } catch (e) { }
             });
 
             // update totals when cell edited

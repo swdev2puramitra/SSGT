@@ -252,7 +252,6 @@ namespace WebApp.Controllers
                     // Use invoice-level DiscountPercentage only (DiscountPerItem is not used)
                     var invDiscountPercent = Math.Clamp(inv.DiscountPercentage ?? 0m, 0m, 100m);
 
-                    var taxGroup = new List<WebApp.Models.Pdf.PdfTaxSummary>();
                     decimal preDiscountSum = 0m;
                     decimal discountableSum = 0m;
                     foreach (var it in (inv.FwInvoiceItems ?? new List<WebApp.Models.FwInvoiceItem>()).OrderBy(item => item.SlNo))
@@ -275,11 +274,11 @@ namespace WebApp.Controllers
                         // display quantity shown to user = base units / qtyPerType
                         var displayQty = (decimal)baseQty / (decimal)qtyPerType;
 
-                        // determine unit rate per base unit: prefer positive ChangedPrice when price was modified, else ItemCost (fallback OriginalCost if positive)
-                        var isLinePriceModified = it.IsPriceModified ?? false;
-                        var unitRatePerBase = (isLinePriceModified && it.ChangedPrice is > 0m)
-                            ? it.ChangedPrice.Value
-                            : (it.ItemCost > 0m ? it.ItemCost : (it.OriginalCost ?? 0m));
+                        // Final price to customer is ItemCost; derive IsPriceModified from ItemCost vs OriginalCost.
+                        var unitRatePerBase = it.ItemCost > 0m ? it.ItemCost : (it.OriginalCost ?? 0m);
+                        var isLinePriceModified = it.OriginalCost is > 0m
+                            ? Math.Abs(unitRatePerBase - it.OriginalCost.Value) > 0.001m
+                            : (it.IsPriceModified ?? false);
 
                         // compute rate per displayed type-unit; DiscountPercentage is applied to taxable amount, not individual lines
                         var ratePerType = unitRatePerBase * qtyPerType;
@@ -288,62 +287,10 @@ namespace WebApp.Controllers
                         if (!isLinePriceModified)
                             discountableSum += taxable;
 
-                        // Interpret stored tax fields (Cgst/Sgst/Igst) as percentages when they look like rates (0-100).
-                        // Prefer percent-based storage: if value is between 0 and 100 treat as percent, else treat as absolute amount.
-                        decimal cgstAmt = 0m, sgstAmt = 0m, igstAmt = 0m;
-                        decimal cgstPercent = 0m, sgstPercent = 0m, igstPercent = 0m;
-                        if (Convert.ToBoolean(inv.IsInState))
-                        {
-                            if (it.Cgst.HasValue)
-                            {
-                                var v = it.Cgst.Value;
-                                if (v >= 0m && v <= 100m)
-                                {
-                                    cgstPercent = v;
-                                    cgstAmt = Math.Round(taxable * cgstPercent / 100m, 2);
-                                }
-                                else
-                                {
-                                    cgstAmt = v;
-                                    cgstPercent = taxable > 0m ? Math.Round(cgstAmt * 100m / taxable, 2) : 0m;
-                                }
-                            }
-
-                            if (it.Sgst.HasValue)
-                            {
-                                var v = it.Sgst.Value;
-                                if (v >= 0m && v <= 100m)
-                                {
-                                    sgstPercent = v;
-                                    sgstAmt = Math.Round(taxable * sgstPercent / 100m, 2);
-                                }
-                                else
-                                {
-                                    sgstAmt = v;
-                                    sgstPercent = taxable > 0m ? Math.Round(sgstAmt * 100m / taxable, 2) : 0m;
-                                }
-                            }
-                        }
-                        else
-                        {
-                            if (it.Igst.HasValue)
-                            {
-                                var v = it.Igst.Value;
-                                if (v >= 0m && v <= 100m)
-                                {
-                                    igstPercent = v;
-                                    igstAmt = Math.Round(taxable * igstPercent / 100m, 2);
-                                }
-                                else
-                                {
-                                    igstAmt = v;
-                                    igstPercent = taxable > 0m ? Math.Round(igstAmt * 100m / taxable, 2) : 0m;
-                                }
-                            }
-                        }
-
                         // Invoice GST is fixed by the state of supply: 9% CGST + 9% SGST
                         // for in-state invoices, or 18% IGST for out-of-state invoices.
+                        decimal cgstAmt, sgstAmt, igstAmt;
+                        decimal cgstPercent, sgstPercent, igstPercent;
                         if (model.IsInState)
                         {
                             cgstPercent = 9m;
@@ -363,11 +310,6 @@ namespace WebApp.Controllers
                             igstAmt = Math.Round(taxable * 0.18m, 2, MidpointRounding.AwayFromZero);
                         }
 
-                        // Split item name into CompanyName (first token) and remaining ItemName
-                        //var rawItemName = it.Item?.ItemName ?? "Item";
-                        //var tokens = (rawItemName ?? string.Empty).Split(' ', StringSplitOptions.RemoveEmptyEntries);
-                        //var compName = tokens.Length > 0 ? tokens[0] : string.Empty;
-                        //var itemNameRest = tokens.Length > 1 ? string.Join(' ', tokens.Skip(1)) : rawItemName;
                         var itemNameRest = it.Item?.ItemName ?? "Item";
 
                         model.Items.Add(new WebApp.Models.Pdf.PdfBillItem
@@ -397,29 +339,6 @@ namespace WebApp.Controllers
                             Upc = qtyPerType.ToString(),
                             Total = Math.Round(taxable + cgstAmt + sgstAmt + igstAmt, 2)
                         });
-
-                        // accumulate into tax groups by CGST/SGST/IGST percentages
-                        var existing = taxGroup.FirstOrDefault(t => t.CgstPercent == cgstPercent && t.SgstPercent == sgstPercent && t.IgstPercent == igstPercent);
-                        if (existing == null)
-                        {
-                            taxGroup.Add(new WebApp.Models.Pdf.PdfTaxSummary
-                            {
-                                Taxable = taxable,
-                                CgstPercent = cgstPercent,
-                                CgstAmount = cgstAmt,
-                                SgstPercent = sgstPercent,
-                                SgstAmount = sgstAmt,
-                                IgstPercent = igstPercent,
-                                IgstAmount = igstAmt
-                            });
-                        }
-                        else
-                        {
-                            existing.Taxable += taxable;
-                            existing.CgstAmount += cgstAmt;
-                            existing.SgstAmount += sgstAmt;
-                            existing.IgstAmount += igstAmt;
-                        }
                     }
 
                     // Apply invoice-level DiscountPercentage to taxable amount and recalculate GST totals
@@ -519,20 +438,9 @@ namespace WebApp.Controllers
                     var convMap = conversionRows.GroupBy(c => c.ItemId)
                         .ToDictionary(g => g.Key, g => g.ToDictionary(x => x.ItemTypeId, x => x.QtyPerType));
 
-                    // discountPerItem in UI is a percentage per displayed type-unit (0-100)
-                    var billDiscountPercent = bill.DiscountPerItem ?? 0m;
-                    if (billDiscountPercent < 0m) billDiscountPercent = 0m;
-                    if (billDiscountPercent > 100m) billDiscountPercent = 100m;
-                    var taxGroupBill = new List<WebApp.Models.Pdf.PdfTaxSummary>();
-
                     foreach (var it in (bill.FwBillsItems ?? new List<WebApp.Models.FwBillsItem>()).OrderBy(item => item.SlNo))
                     {
-                        var unitRatePerBase = (it.ChangedPrice.HasValue && (it.IsPriceModified ?? false))
-                            ? it.ChangedPrice.Value
-                            : (it.OriginalCost.HasValue ? it.OriginalCost.Value : it.ItemCost);
-                        // FW_Bills_Items.Quantity is authoritative for estimates.
-                        // SellQty is legacy display metadata and may be stale after
-                        // an estimate quantity edit.
+                        var unitRatePerBase = it.ItemCost > 0m ? it.ItemCost : (it.OriginalCost ?? 0m);
                         var normalizedQty = it.Quantity;
                         var taxable = Math.Round(normalizedQty * unitRatePerBase, 2, MidpointRounding.AwayFromZero);
 
@@ -563,7 +471,7 @@ namespace WebApp.Controllers
                         });
                     }
 
-                    model.TaxSummaries = taxGroupBill.OrderBy(t => t.CgstPercent).ThenBy(t => t.SgstPercent).ToList();
+                    model.TaxSummaries = new List<WebApp.Models.Pdf.PdfTaxSummary>();
 
                     // TotalAmount represents taxable value (sum of per-line taxable) for rendering
                     model.TotalAmount = Math.Round(model.Items.Sum(x => x.Taxable), 2);
@@ -845,10 +753,12 @@ namespace WebApp.Controllers
             LoadMenusFromSession();
 
             // Restrict access to edit view for non-admin users when a billId is provided
+            var isAdmin = false;
             try
             {
                 var roleClaimValue = User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value;
                 int.TryParse(roleClaimValue, out var userRole);
+                isAdmin = userRole == 1;
                 if (billId.HasValue && billId.Value > 0 && userRole != 1)
                 {
                     // Non-admins should not access the edit screen
@@ -856,6 +766,8 @@ namespace WebApp.Controllers
                 }
             }
             catch { }
+            ViewBag.IsAdmin = isAdmin;
+            ViewBag.IsEditMode = billId.HasValue && billId.Value > 0;
 
             // If billId provided, load bill/header and items for editing and pass as JSON to the view
             if (billId.HasValue && billId.Value > 0)
@@ -920,16 +832,13 @@ namespace WebApp.Controllers
                                 itemTypeId = it.ItemTypeId,
                                 itemTypeName = it.ItemType.TypeName,
                                 quantity = it.Quantity,
-                                itemPrice = it.ItemCost,
+                                itemPrice = it.ItemCost > 0m ? it.ItemCost : (it.OriginalCost ?? 0m),
                                 totalCost = it.TotalCost,
                                 cgst = it.Cgst,
                                 sgst = it.Sgst,
                                 igst = it.Igst,
-                                changedPrice = it.ChangedPrice,
                                 isPriceModified = it.IsPriceModified,
-                                sellType = it.SellType,
-                                sellQty = it.SellQty,
-                                originalCost = it.OriginalCost
+                                originalCost = it.OriginalCost > 0m ? it.OriginalCost : (decimal?)null
                             }).ToList();
 
                         var packedQuantities = _context.FwPackingHistories.AsNoTracking()
@@ -971,10 +880,7 @@ namespace WebApp.Controllers
                                 it.cgst,
                                 it.sgst,
                                 it.igst,
-                                it.changedPrice,
                                 it.isPriceModified,
-                                it.sellType,
-                                it.sellQty,
                                 packedQuantity = packedQuantities.TryGetValue(it.itemId, out var packedQty) ? packedQty : 0,
                                 hsnCode = itemToHsnLookup.ContainsKey(it.itemId) ? itemToHsnLookup[it.itemId] : string.Empty,
                                 it.originalCost
@@ -1011,6 +917,7 @@ namespace WebApp.Controllers
                             eWayBillNo = header.eWayBillNo ?? string.Empty,
                             vehicleNo = header.vehicleNo ?? string.Empty,
                             ownerName = header.ownerName ?? string.Empty,
+                            isComplimentary = false,
                             canDeleteDocument = header.canDeleteDocument
                         };
 
@@ -1035,6 +942,7 @@ namespace WebApp.Controllers
                                 mobile2 = _context.FwMasterCustomers.AsNoTracking().Where(c => c.CustomerId == bill.CustomerId).Select(c => c.Mobile2).FirstOrDefault(),
                                 customerType = bill.CustomerType,
                                 isEstimate = (bill.IsEstimateInvoice ?? "E").ToUpper() == "E",
+                                isComplimentary = bill.IsComplimentary,
                                 billAmount = bill.BillAmount,
                                 discountPerItem = bill.DiscountPerItem,
                                 discountPercentage = bill.DiscountPercentage,
@@ -1064,17 +972,14 @@ namespace WebApp.Controllers
                                     itemTypeId = it.ItemTypeId,
                                     itemTypeName = it.ItemType.TypeName,
                                     quantity = it.Quantity,
-                                    itemPrice = it.ItemCost,
+                                    itemPrice = it.ItemCost > 0m ? it.ItemCost : (it.OriginalCost ?? 0m),
                                     totalCost = it.TotalCost,
                                     cgst = it.Cgst,
                                     sgst = it.Sgst,
                                     igst = it.Igst,
-                                    changedPrice = it.ChangedPrice,
                                     isPriceModified = it.IsPriceModified,
-                                    sellType = it.SellType,
-                                    sellQty = it.SellQty,
                                     hsnCode = it.Item.Hsnid,
-                                    originalCost = it.OriginalCost
+                                    originalCost = it.OriginalCost > 0m ? it.OriginalCost : (decimal?)null
                                 }).ToList();
 
                             var packedQuantities = _context.FwPackingHistories.AsNoTracking()
@@ -1104,10 +1009,7 @@ namespace WebApp.Controllers
                                     it.cgst,
                                     it.sgst,
                                     it.igst,
-                                    it.changedPrice,
                                     it.isPriceModified,
-                                    it.sellType,
-                                    it.sellQty,
                                     packedQuantity = packedQuantities.TryGetValue(it.itemId, out var packedQty) ? packedQty : 0,
                                     it.hsnCode,
                                     it.originalCost
@@ -1370,6 +1272,7 @@ namespace WebApp.Controllers
                             billEntity.ModifiedDate = DateTime.Now;
                             billEntity.CustomerType = (byte)request.CustomerType;
                             billEntity.IsEstimateInvoice = request.IsEstimate ? "E" : "I";
+                            billEntity.IsComplimentary = request.IsEstimate && request.IsComplimentary;
                             // Update discount and state fields on edit
                             billEntity.DiscountPerItem = request.DiscountPerItem;
                             billEntity.DiscountPercentage = request.DiscountPercentage;
@@ -1386,6 +1289,7 @@ namespace WebApp.Controllers
                                 CustomerId = resolvedCustomerId,
                                 CustomerType = (byte)request.CustomerType,
                                 IsEstimateInvoice = request.IsEstimate ? "E" : "I",
+                                IsComplimentary = request.IsEstimate && request.IsComplimentary,
                                 CreatedBy = currentUserId,
                                 CreatedDate = DateTime.Now,
                                 BillNo = string.IsNullOrWhiteSpace(request.InvoiceNo) ? generatedBillNo : request.InvoiceNo,
@@ -1409,20 +1313,15 @@ namespace WebApp.Controllers
                             if (it == null || it.ItemId <= 0 || it.Quantity <= 0)
                                 continue;
 
-                            // Preserve price modification state from the client; retain fallback behavior for older clients.
-                            decimal suppliedItemCost = it.ItemCost ?? it.ItemPrice ?? 0m;
-                            decimal originalCost = it.OriginalCost ?? suppliedItemCost;
-                            bool isPriceModified = it.IsPriceModified ?? it.ChangedPrice.HasValue;
-                            decimal? changedPrice = isPriceModified
-                                ? (it.ChangedPrice ?? suppliedItemCost)
-                                : null;
+                            // Maintain only final price to customer (ItemCost/ItemPrice) and original price (OriginalCost).
+                            decimal itemCost = it.ItemPrice is > 0m
+                                ? it.ItemPrice.Value
+                                : (it.ItemCost is > 0m
+                                    ? it.ItemCost.Value
+                                    : (it.OriginalCost is > 0m ? it.OriginalCost.Value : 0m));
+                            decimal originalCost = it.OriginalCost is > 0m ? it.OriginalCost.Value : itemCost;
+                            bool isPriceModified = Math.Abs(itemCost - originalCost) > 0.001m;
 
-                            // ItemCost is the lowest-level rate supplied by the grid; only an explicit price edit overrides it.
-                            decimal itemCost = isPriceModified ? changedPrice.GetValueOrDefault() : suppliedItemCost;
-
-                            // The billing grid sends Quantity in lowest-level units.
-                            // SellQty/SellType are retained as display metadata and must
-                            // not convert the already-normalized quantity a second time.
                             var normalizedQty = it.Quantity;
                             var totalCost = Math.Round(normalizedQty * itemCost, 2, MidpointRounding.AwayFromZero);
 
@@ -1453,10 +1352,10 @@ namespace WebApp.Controllers
                             itemEntity.ItemId = it.ItemId;
                             itemEntity.ItemTypeId = it.ItemTypeId ?? 0;
                             itemEntity.Quantity = normalizedQty;
-                            itemEntity.SellType = it.SellType;
-                            itemEntity.SellQty = it.SellQty ?? normalizedQty;
+                            itemEntity.SellType = null;
+                            itemEntity.SellQty = null;
                             itemEntity.OriginalCost = originalCost;
-                            itemEntity.ChangedPrice = changedPrice;
+                            itemEntity.ChangedPrice = null;
                             itemEntity.IsPriceModified = isPriceModified;
                             itemEntity.Cgst = it.CgstPercent != 0m ? it.CgstPercent : null;
                             itemEntity.Sgst = it.SgstPercent != 0m ? it.SgstPercent : null;
@@ -1575,6 +1474,11 @@ namespace WebApp.Controllers
                         if (linkedBill == null)
                         {
                             return Json(new { success = false, message = "Referenced estimate (Bill) not found. Cannot generate invoice without a valid estimate." });
+                        }
+
+                        if (linkedBill.IsComplimentary || request.IsComplimentary)
+                        {
+                            return Json(new { success = false, message = "Complimentary estimates cannot be converted to an invoice." });
                         }
 
                         linkedBill.IsEstimateInvoice = "I";
@@ -1736,20 +1640,17 @@ namespace WebApp.Controllers
 
                         foreach (var it in validRequestItems)
                         {
-                            decimal suppliedItemCost = it.ItemCost is > 0m
-                                ? it.ItemCost.Value
-                                : (it.ItemPrice is > 0m
-                                    ? it.ItemPrice.Value
+                            // Maintain only final price to customer (ItemCost/ItemPrice) and original price (OriginalCost).
+                            decimal unitRatePerBase = it.ItemPrice is > 0m
+                                ? it.ItemPrice.Value
+                                : (it.ItemCost is > 0m
+                                    ? it.ItemCost.Value
                                     : (it.OriginalCost is > 0m ? it.OriginalCost.Value : 0m));
-                            if (suppliedItemCost <= 0m)
+                            if (unitRatePerBase <= 0m)
                                 throw new InvalidOperationException($"Item {it.ItemId} must have a positive unit price.");
 
-                            decimal originalCost = it.OriginalCost is > 0m ? it.OriginalCost.Value : suppliedItemCost;
-                            bool isPriceModified = it.IsPriceModified ?? (it.ChangedPrice is > 0m);
-                            decimal? changedPrice = isPriceModified
-                                ? (it.ChangedPrice is > 0m ? it.ChangedPrice.Value : suppliedItemCost)
-                                : null;
-                            decimal unitRatePerBase = isPriceModified ? changedPrice!.Value : suppliedItemCost;
+                            decimal originalCost = it.OriginalCost is > 0m ? it.OriginalCost.Value : unitRatePerBase;
+                            bool isPriceModified = Math.Abs(unitRatePerBase - originalCost) > 0.001m;
 
                             // Base units (stored) and qtyPerType (from payload or conversions)
                             var baseQty = it.Quantity;
@@ -1786,10 +1687,10 @@ namespace WebApp.Controllers
                                 ItemId = it.ItemId,
                                 ItemTypeId = it.ItemTypeId ?? 0,
                                 Quantity = it.Quantity,
-                                SellType = it.SellType ?? it.ItemTypeId ?? 0,
-                                SellQty = it.SellQty ?? it.Quantity,
+                                SellType = null,
+                                SellQty = null,
                                 OriginalCost = originalCost,
-                                ChangedPrice = changedPrice,
+                                ChangedPrice = null,
                                 IsPriceModified = isPriceModified,
                                 ItemCost = unitRatePerBase,
                                 Cgst = cgstPercent > 0m ? cgstPercent : null,

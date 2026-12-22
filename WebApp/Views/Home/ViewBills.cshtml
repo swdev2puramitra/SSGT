@@ -163,7 +163,7 @@
                 }
             },
             {
-                title: 'Actions', field: 'actions', width: 180, formatter: function(cell) {
+                title: 'Actions', field: 'actions', width: 215, formatter: function(cell) {
                     var data = cell.getRow().getData();
                     var id = data.billId || '';
                     var buttons = '<div class="d-flex gap-1 justify-content-center">';
@@ -184,7 +184,10 @@
                     if (window.CURRENT_USER_ROLE === 1 || window.CURRENT_USER_ROLE === 2 || !dispatchStatus || (dispatchStatus !== 'D' && dispatchStatus !== 'C' && dispatchStatus !== 'P')) {
                         buttons += '<button class="btn btn-sm ' + (hasDispatchProgress ? 'btn-dispatch-completed' : 'btn-primary') + ' action-dispatch" data-billid="' + id + '" title="' + (hasDispatchProgress ? 'Open packing dashboard' : 'Dispatch bill') + '"><i class="fa-solid fa-truck-fast"></i></button>';
                     }
-                    buttons += '<button class="btn btn-sm btn-secondary action-print" data-billid="' + id + '" data-invoiceno="' + (data.invoiceNo || '') + '"><i class="fas fa-print"></i></button>';
+                    buttons += '<button class="btn btn-sm btn-secondary action-print" data-billid="' + id + '" data-invoiceno="' + (data.invoiceNo || '') + '" title="Print bill/invoice"><i class="fas fa-print"></i></button>';
+                    if (hasDispatchProgress) {
+                        buttons += '<button class="btn btn-sm btn-outline-info action-dispatch-print" data-billid="' + id + '" data-invoiceno="' + (data.invoiceNo || '') + '" title="Print dispatch report"><i class="fas fa-file-pdf"></i></button>';
+                    }
                     var estimateValue = (data.estimate || data.Estimate || '') + '';
                     var isInvoiceRow = estimateValue.toLowerCase() === 'no' || estimateValue.toLowerCase() === 'invoice' || !!data.invoiceNo;
                     if (isInvoiceRow && data.invoiceNo) {
@@ -375,6 +378,11 @@
                         var invoiceQuery = t.getAttribute('data-invoiceno') ? '&invoiceNo=' + encodeURIComponent(t.getAttribute('data-invoiceno')) : '';
                         var url = '/Billing/PreviewPdf?billId=' + encodeURIComponent(bid) + invoiceQuery + '&template=' + encodeURIComponent(tmpl);
                         try { window.open(url, '_blank'); } catch (e) { window.location.href = url; }
+                    } else if (t.classList.contains('action-dispatch-print')) {
+                        try { e.stopImmediatePropagation(); } catch (ex) { }
+                        var dispInvoiceQuery = t.getAttribute('data-invoiceno') ? '&invoiceNo=' + encodeURIComponent(t.getAttribute('data-invoiceno')) : '';
+                        var dispUrl = '/Reports/PreviewDispatchedReportPdf?billId=' + encodeURIComponent(bid) + dispInvoiceQuery;
+                        try { window.open(dispUrl, '_blank'); } catch (e) { window.location.href = dispUrl; }
                     }
                 });
             });

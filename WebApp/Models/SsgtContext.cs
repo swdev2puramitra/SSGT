@@ -145,6 +145,8 @@ public partial class SsgtContext : DbContext
                 .IsUnicode(false)
                 .IsFixedLength()
                 .HasDefaultValue("E", "DF_FW_Bills_IsEstimateInvoice");
+            entity.Property(e => e.IsComplimentary)
+                .HasDefaultValue(false, "DF_FW_Bills_IsComplimentary");
             entity.Property(e => e.ModifiedDate).HasColumnType("datetime");
             entity.Property(e => e.TotalBillAmount).HasColumnType("decimal(10, 2)");
             entity.Property(e => e.VerifiedDate).HasColumnType("datetime");
@@ -217,6 +219,8 @@ public partial class SsgtContext : DbContext
                 .HasMaxLength(1)
                 .IsUnicode(false)
                 .IsFixedLength();
+            entity.Property(e => e.IsComplimentary)
+                .HasDefaultValue(false, "DF_FW_Bills_Backup_IsComplimentary");
             entity.Property(e => e.ModifiedDate).HasColumnType("datetime");
             entity.Property(e => e.RemovedDate).HasColumnType("datetime");
             entity.Property(e => e.TotalBillAmount).HasColumnType("decimal(10, 2)");

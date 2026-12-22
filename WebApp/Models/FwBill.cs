@@ -12,6 +12,8 @@ public partial class FwBill
 
     public string IsEstimateInvoice { get; set; } = null!;
 
+    public bool IsComplimentary { get; set; }
+
     public decimal BillAmount { get; set; }
 
     public decimal? DiscountPerItem { get; set; }
